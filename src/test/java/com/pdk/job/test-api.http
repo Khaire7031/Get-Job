@@ -1,0 +1,18 @@
+POST http://localhost:3000/email/send
+Content-Type: application/json
+
+{
+    "jobId": "4134b320-78ee-45ec-a3c8-8e0d7379be78",
+    "candidateName": "Pranav Khaire",
+    "candidateEmail": "pranavkhaire0000@gmail.com",
+    "phone": "+91 9689818674",
+    "linkedin": "https://www.linkedin.com/in/pranav-khaire-java-developer/",
+    "github": "https://github.com/Khaire7031",
+    "leetcode": "https://leetcode.com/u/Khaire7031/",
+    "hackerrank": "https://www.hackerrank.com/",
+    "geeksforgeeks": "https://www.geeksforgeeks.org/",
+    "resumeLink": "https://example.com/pranav-resume.pdf"
+}
+
+
+
