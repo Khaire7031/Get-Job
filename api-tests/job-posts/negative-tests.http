@@ -1,0 +1,27 @@
+@baseUrl = http://localhost:3000
+
+### Look up an unseeded UUID (404, read-only)
+# @name getUnknownJob
+GET {{baseUrl}}/api/job-posts/00000000-0000-4000-8000-000000000099
+
+### Reject a malformed UUID (400, read-only)
+# @name getMalformedJobId
+GET {{baseUrl}}/api/job-posts/not-a-uuid
+
+### Reject malformed JSON (400, rejected by request parsing)
+# @name createMalformedJob
+POST {{baseUrl}}/api/job-posts
+Content-Type: application/json
+
+{
+
+### Repeat an existing post URL (409 when seeded)
+# Potential write. Run only on an isolated database and seed this exact URL first.
+# @name createDuplicateJob
+POST {{baseUrl}}/api/job-posts
+Content-Type: application/json
+
+{
+  "jobTitle": "Duplicate Java Engineer",
+  "postUrl": "https://example.com/posts/java-engineer-001"
+}

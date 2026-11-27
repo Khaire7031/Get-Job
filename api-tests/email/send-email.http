@@ -1,0 +1,21 @@
+@baseUrl = http://localhost:3000
+
+### Send an application using a mocked transport (200)
+# WARNING: This request may send a real email when Gmail is configured.
+# Use only a local app with a mocked Gmail transport and an isolated job with fictional hrEmail.
+# @name sendApplication
+POST {{baseUrl}}/email/send
+Content-Type: application/json
+
+{
+  "jobId": "{{jobId}}",
+  "candidateName": "Avery Example",
+  "candidateEmail": "candidate@example.com",
+  "phone": "+1-202-555-0100",
+  "linkedin": "https://example.com/profiles/avery",
+  "github": "https://example.com/code/avery",
+  "leetcode": "https://example.com/leetcode/avery",
+  "hackerrank": "https://example.com/hackerrank/avery",
+  "geeksforgeeks": "https://example.com/geeksforgeeks/avery",
+  "resumeLink": "https://example.com/resumes/avery"
+}

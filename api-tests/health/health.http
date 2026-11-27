@@ -1,0 +1,5 @@
+@baseUrl = http://localhost:3000
+
+### Read application health (200, read-only)
+# @name getHealth
+GET {{baseUrl}}/health

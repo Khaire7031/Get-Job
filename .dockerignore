@@ -1,6 +1,7 @@
 .git
 .vscode
 target
+api-tests/
 **/.env*
 **/*.env
 **/*.secrets.*

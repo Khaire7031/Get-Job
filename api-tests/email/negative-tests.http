@@ -1,0 +1,37 @@
+@baseUrl = http://localhost:3000
+
+# WARNING: The email endpoint may send real mail when Gmail is configured.
+# Use an isolated local app with Gmail credentials absent or its transport mocked.
+
+### Reject malformed JSON (400)
+# @name sendMalformedEmail
+POST {{baseUrl}}/email/send
+Content-Type: application/json
+
+{
+
+### Reject malformed job UUID (400)
+# @name sendEmailWithMalformedJobId
+POST {{baseUrl}}/email/send
+Content-Type: application/json
+
+{
+  "jobId": "not-a-uuid"
+}
+
+### Submit an unseeded job ID (currently 500)
+# @name sendEmailForUnknownJob
+POST {{baseUrl}}/email/send
+Content-Type: application/json
+
+{
+  "jobId": "00000000-0000-4000-8000-000000000099",
+  "candidateEmail": "candidate@example.com"
+}
+
+### Submit an empty object (currently 500)
+# @name sendEmptyEmailRequest
+POST {{baseUrl}}/email/send
+Content-Type: application/json
+
+{}

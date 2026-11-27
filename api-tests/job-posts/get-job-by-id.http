@@ -1,0 +1,6 @@
+@baseUrl = http://localhost:3000
+
+### Read one job (200, read-only)
+# Set jobId in REST Client to a UUID returned by POST in your isolated environment.
+# @name getJobById
+GET {{baseUrl}}/api/job-posts/{{jobId}}
