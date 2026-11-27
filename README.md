@@ -146,6 +146,33 @@ Process environment variables take precedence over entries in `.env`.
 The application can start without Gmail credentials. Sending an application
 email requires all three settings.
 
-The HTTP fixtures use fictional contact information. Replace the sample job ID
-with the UUID returned by the create-job request when testing against a local
-database. The email request calls Gmail when valid credentials are configured.
+## Automated and manual tests
+
+Run the default suite from PowerShell:
+
+```powershell
+.\mvnw.cmd clean verify
+.\tools\sqlite-migration\Import-JobPosts.ps1 -Mode RegressionTest
+```
+
+Maven runs JUnit Jupiter service and configuration tests and MockMvc controller
+slices. Tests use fictional configuration and mocked external dependencies.
+The importer regression command runs separately with its cached JDBC and
+Jackson dependencies, as described in the importer section above.
+
+After `verify`, open `target/site/jacoco/index.html` for coverage by package,
+class, and method. The XML report is `target/site/jacoco/jacoco.xml`.
+Name test classes `*Test` or `*Tests`, mirror the production packages, and
+name each method for the scenario and expected behavior.
+
+The [manual API fixtures](api-tests/README.md) use VS Code REST Client and
+default to `http://localhost:3000`. Use an isolated database for job writes.
+Run successful email checks through the mocked automated tests or a local
+application with a mocked Gmail transport. A running application with Gmail
+credentials can deliver real mail.
+
+The proposed PostgreSQL suite uses a separate Maven Failsafe profile and a
+disposable PostgreSQL 18 Testcontainers instance. It will cover Flyway,
+Hibernate validation, persistence, and transaction behavior. The profile is
+pending Docker-backed verification. The default suite requires neither Docker
+nor a live database.
