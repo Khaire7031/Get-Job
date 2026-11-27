@@ -16,6 +16,7 @@ target
 **/refresh-token.*
 **/*.db
 **/backups
+**/sqlite-api-baseline*.json
 **/*.db-*
 **/*.sqlite
 **/*.sqlite-*

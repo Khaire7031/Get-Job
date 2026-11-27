@@ -125,6 +125,7 @@
 					<exclude>**/*.sqlite3</exclude>
 					<exclude>**/*.sqlite3-*</exclude>
 					<exclude>**/backups/**</exclude>
+					<exclude>**/sqlite-api-baseline*.json</exclude>
 					<exclude>**/*.secrets.*</exclude>
 					<exclude>**/secrets/**</exclude>
 					<exclude>**/credentials.json</exclude>

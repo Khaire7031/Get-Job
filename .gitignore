@@ -35,6 +35,7 @@ build/
 
 # SQLite database
 backups/
+sqlite-api-baseline*.json
 *.db
 *.db-shm
 *.db-wal
