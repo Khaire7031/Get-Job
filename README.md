@@ -3,6 +3,7 @@
 ## Run locally with Neon PostgreSQL
 
 Use JDK 17 or newer and a Neon development branch with a read-write compute.
+The default Spring profile is `development`.
 In the Neon connection dialog, select that branch and disable connection
 pooling to obtain the direct endpoint. Add these entries to the existing
 project-root `.env` alongside the Gmail settings.
@@ -23,18 +24,100 @@ environment settings take precedence over the file.
 .\mvnw.cmd spring-boot:run
 ```
 
-Flyway creates the schema on startup, then Hibernate validates it. Start
-against the intended development database. If it already has application
-tables and no Flyway history, review that schema before starting. For production,
-configure the three database variables in the hosting environment using the
-production endpoint and role, and review the target before deploying a build
-that applies migrations.
+Development runs Flyway on startup, then Hibernate validates the schema. If
+the development target already has application tables and no Flyway history,
+review that schema before starting.
 
 The first connection after compute suspension can take longer. If startup
 times out, check compute status, direct-host reachability and TLS trust.
 For authentication failures, confirm that the role and password belong to the
 selected branch and check for process environment overrides. The SQLite data
 import is a separate step. Keep the original SQLite file and its backup.
+
+## Production runtime and migrations
+
+Set `SPRING_PROFILES_ACTIVE=production` explicitly in the hosting environment
+along with `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` for production. The
+runtime requires all three values from the process environment and loads no
+local development `.env`. Configure Gmail through the existing process
+variables when needed.
+
+Use a direct PostgreSQL JDBC URL with a DNS hostname and exactly the TLS
+parameters shown above, in that order. Put credentials in separate variables.
+This enables certificate and hostname verification with Java's trust store.
+Conflicting datasource and JDBC driver overrides fail startup. Configure the
+trusted CA in the JVM trust store if the endpoint requires one.
+
+- **Application runtime** uses a role with day-to-day access to jobs and
+  validates the deployed schema. Startup Flyway and Flyway clean are disabled.
+- **Approved schema migration** is a separate deployment job. After reviewing
+  the production target and existing Flyway history, run the compatible Flyway
+  tool against the reviewed SQL from `src/main/resources/db/migration` using
+  certificate-verified TLS and a separate role granted migration privileges.
+  Keep clean disabled. Review Flyway history before starting the runtime.
+- **Production data migration** needs its own approval, an exact snapshot and
+  baseline, a dry run, reconciliation and rollback planning. The current
+  importer intentionally refuses production endpoints.
+
+## Import preserved SQLite jobs into development
+
+The standalone importer pins the approved Neon development endpoint and role
+and reads the supplied local environment file. It does not use process overrides
+or run at application startup. Run the following from the repository root
+using JDK 17 or newer. Maven's normal build resolves the PostgreSQL and Jackson
+libraries. Fetch SQLite JDBC into the same local Maven repository separately.
+
+Set `MIGRATION_EXPECTED_DB_ROLE` in the private local environment file to
+the independently approved development role. The importer compares that
+setting to `DB_USERNAME` before connecting and checks both PostgreSQL's
+authenticated and active roles before opening a migration write transaction.
+Treat the expected role as a fixed destination setting when changing
+connection credentials. Spring Boot does not use this setting.
+
+```powershell
+.\mvnw.cmd clean verify
+.\mvnw.cmd dependency:get "-Dartifact=org.xerial:sqlite-jdbc:3.50.3.0" "-Dtransitive=false"
+
+$snapshot = 'C:\path\to\restricted-backup\getjobnow.db'
+$baseline = 'C:\path\to\restricted-backup\sqlite-api-baseline.v1.json'
+$importer = '.\tools\sqlite-migration\Import-JobPosts.ps1'
+& $importer -Mode RegressionTest
+& $importer -Mode SelfTest
+& $importer -Mode DryRun -Backup $snapshot -Baseline $baseline
+& $importer -Mode Import -Backup $snapshot -Baseline $baseline
+```
+
+Keep the consistent SQLite backup and version-1 baseline in a restricted
+directory outside the checkout. To regenerate a baseline, start the original
+SQLite application on loopback against that backup in read-only mode. Hash
+the backup with `Get-FileHash -Algorithm SHA256` before and after capturing
+the original API's job list. If the hashes differ, discard the capture and
+repeat from a consistent backup. Save one JSON object with integer `version`
+set to `1`, the verified hash as string `snapshotSha256`, and a `rows` array
+containing only each original response's `id`, `createdAt` and `updatedAt`.
+Keep the timestamp strings and nulls exactly as returned by the original
+application, without timezone conversion or console display. Legacy baselines
+lack this binding and must be recaptured through the original SQLite read path.
+If the wrapper cannot locate the driver JARs, point `-MavenRepository` to the
+repository used by Maven.
+
+Review the dry-run counts before importing. The importer verifies the source
+integrity, Flyway V1 and the PostgreSQL schema. It inserts missing UUIDs in
+one transaction and skips a UUID only when all fields match. A conflicting
+UUID or URL aborts the transaction. For a verification rerun, expect zero
+inserts and the existing rows to count as identical. `SelfTest` uses a
+session-local temporary table on development to verify conflict rollback.
+`RegressionTest` uses fictional SQLite files and mocked JDBC with no database
+server. The normal Maven verification runs service and profile tests without
+Neon. Each importer lock wait is limited to five seconds. A lock timeout
+aborts the transaction. If a commit outcome is uncertain, verify the
+destination before rerunning.
+
+The current URL uniqueness constraint uses PostgreSQL's B-tree index. Typical
+job permalinks are small, but an unusually large incompressible URL can exceed
+the index limit and trigger a database error. The API currently has no URL
+length validation. Define and test an explicit URL policy before changing HTTP
+behavior or the schema. [PostgreSQL B-tree limits](https://www.postgresql.org/docs/18/btree.html)
 
 ## Configure Gmail locally
 
