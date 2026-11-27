@@ -1,9 +1,16 @@
 package com.pdk.job.config;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.Banner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
@@ -11,16 +18,41 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
+import org.springframework.core.io.ClassPathResource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProductionDatabaseEnvironmentTests {
     private static final String URL = "jdbc:postgresql://postgres.example.com/jobs"
             + "?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory";
     private static final Map<String, Object> DEPLOYMENT = Map.of(
             "DB_URL", URL, "DB_USERNAME", "fictional-role", "DB_PASSWORD", "fictional-password");
+    private static final String LOCAL_IMPORT = "optional:file:./.env[.properties]";
+
+    @TempDir
+    Path configDirectory;
+
+    private String isolatedImport;
+
+    @BeforeEach
+    void stageApplicationConfigurationWithAnIsolatedDevelopmentImport() throws IOException {
+        for (String file : new String[]{"application.properties", "application-production.properties"}) {
+            try (var source = new ClassPathResource(file).getInputStream()) {
+                Files.copy(source, configDirectory.resolve(file));
+            }
+        }
+        String development = new ClassPathResource("application-development.properties")
+                .getContentAsString(StandardCharsets.UTF_8);
+        assertTrue(development.contains("spring.config.import=" + LOCAL_IMPORT));
+        Path fictionalEnvironment = configDirectory.resolve(".env");
+        Files.writeString(fictionalEnvironment, "GOOGLE_CLIENT_ID=fictional-file-gmail\n");
+        isolatedImport = "optional:" + fictionalEnvironment.toUri() + "[.properties]";
+        Files.writeString(configDirectory.resolve("application-development.properties"),
+                development.replace(LOCAL_IMPORT, isolatedImport));
+    }
 
     @Test
     void secureProductionDisablesStartupFlywayAndEnforcesSchemaValidation() {
@@ -58,6 +90,24 @@ class ProductionDatabaseEnvironmentTests {
     }
 
     @Test
+    void acceptsOnlyTheExpectedConnectionTimeoutOverride() {
+        try (var context = launch("production", DEPLOYMENT,
+                "--spring.datasource.hikari.data-source-properties.connectTimeout=15")) {
+            assertEquals("validate", context.getEnvironment().getRequiredProperty("spring.jpa.hibernate.ddl-auto"));
+        }
+        assertThrows(IllegalStateException.class, () -> launch("production", DEPLOYMENT,
+                "--spring.datasource.hikari.data-source-properties.connectTimeout=16"));
+    }
+
+    @Test
+    void rejectsConflictingCredentialsAndAlternateDatasource() {
+        assertThrows(IllegalStateException.class, () -> launch("production", DEPLOYMENT,
+                "--spring.datasource.hikari.username=another-fictional-role"));
+        assertThrows(IllegalStateException.class, () -> launch("production", DEPLOYMENT,
+                "--spring.datasource.hikari.data-source-class-name=org.postgresql.ds.PGSimpleDataSource"));
+    }
+
+    @Test
     void rejectsMissingDeploymentCredentialsAndCombinedProfiles() {
         assertThrows(IllegalStateException.class, () -> launch("production", Map.of("DB_URL", URL),
                 "--DB_USERNAME=fictional", "--DB_PASSWORD=fictional"));
@@ -69,16 +119,28 @@ class ProductionDatabaseEnvironmentTests {
         try (var context = launch(null, DEPLOYMENT)) {
             var env = context.getEnvironment();
             assertEquals("development", env.getDefaultProfiles()[0]);
-            assertEquals("optional:file:./.env[.properties]", env.getRequiredProperty("spring.config.import"));
+            assertEquals(isolatedImport, env.getRequiredProperty("spring.config.import"));
             assertEquals("true", env.getRequiredProperty("spring.flyway.enabled"));
             assertEquals(URL, env.getRequiredProperty("spring.datasource.url"));
             assertEquals("fictional-gmail", env.getRequiredProperty("google.oauth.client-id"));
         }
     }
 
+    @Test
+    void developmentReadsFictionalEnvironmentFileWhenDeploymentSettingIsAbsent() {
+        try (var context = launch("development", Map.of("GOOGLE_CLIENT_ID", "fictional-deployment"))) {
+            assertEquals("fictional-deployment", context.getEnvironment().getRequiredProperty("google.oauth.client-id"));
+        }
+        try (var context = launch("development", Map.of())) {
+            assertEquals("fictional-file-gmail", context.getEnvironment().getRequiredProperty("google.oauth.client-id"));
+        }
+    }
+
     private ConfigurableApplicationContext launch(String profile, Map<String, Object> settings, String... args) {
         var deployment = new HashMap<>(settings);
-        deployment.put("GOOGLE_CLIENT_ID", "fictional-gmail");
+        if (profile == null) {
+            deployment.put("GOOGLE_CLIENT_ID", "fictional-gmail");
+        }
         if (profile != null) {
             deployment.put("SPRING_PROFILES_ACTIVE", profile);
         }
@@ -92,7 +154,9 @@ class ProductionDatabaseEnvironmentTests {
         application.setBannerMode(Banner.Mode.OFF);
         application.setLogStartupInfo(false);
         application.setDefaultProperties(Map.of("logging.level.root", "OFF"));
-        return application.run(args);
+        String[] isolatedArgs = Arrays.copyOf(args, args.length + 1);
+        isolatedArgs[args.length] = "--spring.config.location=" + configDirectory.toUri();
+        return application.run(isolatedArgs);
     }
 
     @Configuration(proxyBeanMethods = false)

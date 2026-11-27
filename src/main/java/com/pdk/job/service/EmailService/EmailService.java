@@ -4,6 +4,7 @@ package com.pdk.job.service.EmailService;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -25,23 +26,40 @@ public class EmailService {
     private final String clientId;
     private final String clientSecret;
     private final String refreshToken;
+    private final GmailClientFactory gmailClientFactory;
 
+    @Autowired
     public EmailService(JobPostService jobPostService,
             @Value("${google.oauth.client-id}") String clientId,
             @Value("${google.oauth.client-secret}") String clientSecret,
             @Value("${google.oauth.refresh-token}") String refreshToken) {
+        this(jobPostService, clientId, clientSecret, refreshToken, EmailService::createGmailClient);
+    }
+
+    EmailService(JobPostService jobPostService, String clientId, String clientSecret,
+            String refreshToken, GmailClientFactory gmailClientFactory) {
         this.jobPostService = jobPostService;
         this.clientId = clientId;
         this.clientSecret = clientSecret;
         this.refreshToken = refreshToken;
+        this.gmailClientFactory = gmailClientFactory;
     }
 
-    private Gmail createGmailClient() throws Exception {
+    @FunctionalInterface
+    interface GmailClientFactory {
+        Gmail create(String clientId, String clientSecret, String refreshToken) throws Exception;
+    }
+
+    private Gmail configuredGmailClient() throws Exception {
         if (clientId.isBlank() || clientSecret.isBlank() || refreshToken.isBlank()) {
             throw new IllegalStateException(
                     "Google OAuth environment variables are missing.");
         }
+        return gmailClientFactory.create(clientId, clientSecret, refreshToken);
+    }
 
+    private static Gmail createGmailClient(String clientId, String clientSecret, String refreshToken)
+            throws Exception {
         UserCredentials credentials = UserCredentials.newBuilder()
                 .setClientId(clientId)
                 .setClientSecret(clientSecret)
@@ -98,7 +116,7 @@ public class EmailService {
         Message message = new Message();
         message.setRaw(encodedEmail);
 
-        createGmailClient()
+        configuredGmailClient()
                 .users()
                 .messages()
                 .send("me", message)
