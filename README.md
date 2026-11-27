@@ -1,13 +1,46 @@
 # Get Job Now
 
+## Run locally with Neon PostgreSQL
+
+Use JDK 17 or newer and a Neon development branch with a read-write compute.
+In the Neon connection dialog, select that branch and disable connection
+pooling to obtain the direct endpoint. Add these entries to the existing
+project-root `.env` alongside the Gmail settings.
+
+```properties
+DB_URL=jdbc:postgresql://your-development-direct-host/your-database?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory
+DB_USERNAME=replace-with-development-role
+DB_PASSWORD=replace-with-development-password
+```
+
+Use the direct host and database from Neon. The example uses Java's default
+certificate trust store and verifies the server hostname. Put the credentials
+in their own entries. The local file uses Java properties syntax. Process
+environment settings take precedence over the file.
+
+```powershell
+.\mvnw.cmd clean verify
+.\mvnw.cmd spring-boot:run
+```
+
+Flyway creates the schema on startup, then Hibernate validates it. Start
+against the intended development database. If it already has application
+tables and no Flyway history, review that schema before starting. For production,
+configure the three database variables in the hosting environment using the
+production endpoint and role, and review the target before deploying a build
+that applies migrations.
+
+The first connection after compute suspension can take longer. If startup
+times out, check compute status, direct-host reachability and TLS trust.
+For authentication failures, confirm that the role and password belong to the
+selected branch and check for process environment overrides. The SQLite data
+import is a separate step. Keep the original SQLite file and its backup.
+
 ## Configure Gmail locally
 
-Keep the existing `.env` in the project root. If it is empty, open
-`.env.example` as a reference and add the three settings to `.env`. Replace
-the placeholder values in the local file with your current Google OAuth
-credentials. Use one unquoted `NAME=value` entry per line, without an
-`export` prefix. Spring Boot explicitly imports this optional file as Java
-properties when launched from the project root.
+Use `.env.example` as a reference for the three Google OAuth settings.
+Add any missing settings to the same project-root `.env` used for PostgreSQL.
+Use one unquoted `NAME=value` entry per line, without an `export` prefix.
 
 If you previously kept credentials under `src/main/resources/.env`, enter
 their replacements in the project-root `.env`. Maven excludes the resource

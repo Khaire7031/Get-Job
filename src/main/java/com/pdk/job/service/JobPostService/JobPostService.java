@@ -3,6 +3,8 @@ package com.pdk.job.service.JobPostService;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +17,8 @@ import com.pdk.job.repository.JobPostRepository;
 
 @Service
 public class JobPostService {
+        private static final String DUPLICATE_POST_MESSAGE = "This LinkedIn post has already been added.";
+        private static final String POST_URL_CONSTRAINT = "uq_job_posts_post_url";
 
         private final JobPostRepository jobPostRepository;
         private final JsonMapper jsonMapper;
@@ -33,7 +37,7 @@ public class JobPostService {
                 if (request.getPostUrl() != null
                                 && jobPostRepository.existsByPostUrl(request.getPostUrl())) {
                         throw new IllegalArgumentException(
-                                        "This LinkedIn post has already been added.");
+                                        DUPLICATE_POST_MESSAGE);
                 }
 
                 try {
@@ -94,8 +98,15 @@ public class JobPostService {
                         job.setCreatedAt(now);
                         job.setUpdatedAt(now);
 
-                        return jobPostRepository.save(job);
+                        return jobPostRepository.saveAndFlush(job);
 
+                } catch (DataIntegrityViolationException e) {
+                        if (e.getCause() instanceof ConstraintViolationException violation
+                                        && "23505".equals(violation.getSQLState())
+                                        && POST_URL_CONSTRAINT.equals(violation.getConstraintName())) {
+                                throw new IllegalArgumentException(DUPLICATE_POST_MESSAGE, e);
+                        }
+                        throw e;
                 } catch (Exception e) {
                         throw new RuntimeException(
                                         "Unable to save job post.", e);

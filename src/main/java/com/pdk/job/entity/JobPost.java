@@ -18,35 +18,55 @@ public class JobPost {
     private UUID id;
 
     // LinkedIn post details
+    @Column(columnDefinition = "TEXT")
     private String sourcePlatform;
+    @Column(columnDefinition = "TEXT")
     private String postUrl;
 
     @Column(columnDefinition = "TEXT")
     private String originalPostText;
 
+    @Column(columnDefinition = "TEXT")
     private String postImageUrl;
 
     // Person who posted the job
+    @Column(columnDefinition = "TEXT")
     private String postedByName;
+    @Column(columnDefinition = "TEXT")
     private String postedByLinkedin;
+    @Column(columnDefinition = "TEXT")
     private String postedByDesignation;
+    @Column(columnDefinition = "TEXT")
     private String postedByImageUrl;
+    @Column(columnDefinition = "TEXT")
     private String postedDateText;
+    @Column(columnDefinition = "TEXT")
     private String visibility;
 
     // Company details
+    @Column(columnDefinition = "TEXT")
     private String companyName;
+    @Column(columnDefinition = "TEXT")
     private String companyLinkedinUrl;
+    @Column(columnDefinition = "TEXT")
     private String companyWebsite;
 
     // Job details
+    @Column(columnDefinition = "TEXT")
     private String jobTitle;
+    @Column(columnDefinition = "TEXT")
     private String location;
+    @Column(columnDefinition = "TEXT")
     private String workMode;
+    @Column(columnDefinition = "TEXT")
     private String employmentType;
+    @Column(columnDefinition = "TEXT")
     private String experience;
+    @Column(columnDefinition = "TEXT")
     private String salary;
+    @Column(columnDefinition = "TEXT")
     private String domain;
+    @Column(columnDefinition = "TEXT")
     private String project;
 
     @Column(columnDefinition = "TEXT")
@@ -60,11 +80,17 @@ public class JobPost {
     private String hashtags;
 
     // Primary HR details
+    @Column(columnDefinition = "TEXT")
     private String hrName;
+    @Column(columnDefinition = "TEXT")
     private String hrFirstName;
+    @Column(columnDefinition = "TEXT")
     private String hrLastName;
+    @Column(columnDefinition = "TEXT")
     private String hrDesignation;
+    @Column(columnDefinition = "TEXT")
     private String hrLinkedinUrl;
+    @Column(columnDefinition = "TEXT")
     private String hrEmail;
 
     // Additional HR / recruiter contacts as JSON
@@ -72,15 +98,19 @@ public class JobPost {
     private String additionalContacts;
 
     // Application details
+    @Column(columnDefinition = "TEXT")
     private String applicationEmail;
+    @Column(columnDefinition = "TEXT")
     private String applicationUrl;
 
     @Column(columnDefinition = "TEXT")
     private String applicationInstructions;
 
+    @Column(columnDefinition = "TEXT")
     private String applicationDeadline;
 
     // Job management
+    @Column(columnDefinition = "TEXT")
     private String status;
 
     private LocalDateTime createdAt;
