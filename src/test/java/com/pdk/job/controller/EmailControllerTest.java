@@ -1,94 +1,171 @@
 package com.pdk.job.controller;
 
-import java.io.IOException;
-import java.util.UUID;
-
-import com.pdk.job.dto.EmailRequestDTO;
+import java.nio.charset.StandardCharsets;
 import com.pdk.job.service.EmailService.EmailService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockPart;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.ResultActions;
 
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(controllers = EmailController.class, properties = {
         "spring.config.location=optional:classpath:/mvc-test/", "spring.profiles.active=mvc-test"
 })
 class EmailControllerTest {
-    private static final UUID ID = UUID.fromString("00000000-0000-4000-8000-000000000001");
-    private static final String REQUEST = """
-            {"jobId":"%s","candidateName":"Avery Example","candidateEmail":"candidate@example.com"}
+    private static final String PATH = "/email/send";
+    private static final String ID = "00000000-0000-4000-8000-000000000001";
+    private static final String APPLICATION = """
+            {"jobId":"%s","candidateName":"Example Candidate","candidateEmail":"candidate@example.com",
+             "phone":"+919000000000","replySharingConsent":true}
             """.formatted(ID);
-    private static final String FAILURE = "Failed to send application email.";
-
-    @Autowired
-    private MockMvc mvc;
-
-    @MockitoBean
-    private EmailService service;
+    @Autowired private MockMvc mvc;
+    @MockitoBean private EmailService service;
 
     @Test
-    void sendsBoundRequestToServiceAndReturnsPlainTextSuccess() throws Exception {
-        when(service.sendApplicationEmail(any(EmailRequestDTO.class)))
-                .thenReturn("Application email sent successfully!");
-
-        send(REQUEST).andExpect(status().isOk())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
-                .andExpect(content().string("Application email sent successfully!"));
-        verify(service).sendApplicationEmail(argThat(request -> ID.equals(request.getJobId())
-                && "Avery Example".equals(request.getCandidateName())
-                && "candidate@example.com".equals(request.getCandidateEmail())));
+    void acceptsMultipartAndPreservesSuccessResponse() throws Exception {
+        when(service.sendApplicationEmail(any(), any())).thenReturn("Application email sent successfully!");
+        mvc.perform(multipart(PATH).part(application(APPLICATION), resume()))
+                .andExpect(status().isOk()).andExpect(content().string("Application email sent successfully!"));
+        verify(service).sendApplicationEmail(argThat(dto -> Boolean.TRUE.equals(dto.getReplySharingConsent())),
+                argThat(upload -> upload.getContentType().equals("application/pdf")));
     }
 
     @Test
-    void rejectsMalformedJson() throws Exception {
-        send("{").andExpect(status().isBadRequest());
+    void acceptsOptionalProfessionalFields() throws Exception {
+        when(service.sendApplicationEmail(any(), any())).thenReturn("Application email sent successfully!");
+        mvc.perform(multipart(PATH).part(application(withProfessional("""
+                "education":"Information Technology","institution":"Example Institute","experienceSummary":"I built an API.",
+                "skills":["Java","Spring Boot"],"certifications":["Example Certificate"]
+                """)), resume())).andExpect(status().isOk());
+        verify(service).sendApplicationEmail(argThat(dto -> dto.getSkills().size() == 2
+                && dto.getCertifications().contains("Example Certificate")
+                && dto.getEducation().equals("Information Technology")
+                && dto.getInstitution().equals("Example Institute")
+                && dto.getExperienceSummary().equals("I built an API.")), any());
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidProfessionalFields")
+    void rejectsInvalidProfessionalFieldsBeforeSend(String field) throws Exception {
+        mvc.perform(multipart(PATH).part(application(withProfessional(field)), resume()))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        verifyNoInteractions(service);
+    }
+
+    static String[] invalidProfessionalFields() {
+        return new String[]{
+                "\"education\":\"" + "x".repeat(151) + "\"",
+                "\"institution\":\"" + "x".repeat(151) + "\"",
+                "\"experienceSummary\":\"" + "x".repeat(501) + "\"",
+                "\"skills\":[" + "\"Java\",".repeat(12) + "\"React\"]",
+                "\"certifications\":[" + "\"Certificate\",".repeat(5) + "\"Another\"]",
+                "\"skills\":[\"" + "x".repeat(61) + "\"]",
+                "\"certifications\":[\"" + "x".repeat(151) + "\"]",
+                "\"skills\":[\" \"]", "\"certifications\":[null]", "\"skills\":[42]",
+                "\"skills\":\"Java\"", "\"education\":\"Example\\r\\nName\"",
+                "\"experienceSummary\":\"Built an API\\u202E\""
+        };
+    }
+
+    private static String withProfessional(String fields) {
+        String json = APPLICATION.strip();
+        return json.substring(0, json.length() - 1) + "," + fields + "}";
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing_application", "missing_resume", "duplicate", "extra"})
+    void requiresExactlyTheIntendedParts(String scenario) throws Exception {
+        var request = multipart(PATH);
+        if (!scenario.equals("missing_application")) request.part(application(APPLICATION));
+        if (!scenario.equals("missing_resume")) request.part(resume());
+        if (scenario.equals("duplicate")) request.part(resume());
+        if (scenario.equals("extra")) request.part(new MockPart("extra", new byte[]{1}));
+        mvc.perform(request).andExpect(status().isBadRequest());
+        verifyNoInteractions(service);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidApplications")
+    void rejectsInvalidApplicationBeforeService(String json) throws Exception {
+        mvc.perform(multipart(PATH).part(application(json), resume()))
+                .andExpect(status().isBadRequest()).andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        verifyNoInteractions(service);
+    }
+
+    static String[] invalidApplications() {
+        return new String[]{"{", "{}", APPLICATION.replace(ID, "invalid"),
+                APPLICATION.replace("Example Candidate", ""), APPLICATION.replace("candidate@example.com", ""),
+                APPLICATION.replace("candidate@example.com", "invalid"),
+                APPLICATION.replace(",\"replySharingConsent\":true", ""),
+                APPLICATION.replace(":true", ":false"), APPLICATION.replace(":true", ":null"),
+                APPLICATION.replace(":true", ":\"true\""), APPLICATION.replace(":true", ":1"),
+                APPLICATION.replace(ID, "0-0-4000-8000-1"),
+                APPLICATION.replace("\"" + ID + "\"", "123"),
+                APPLICATION.replace("\"phone\":", "\"resumeLink\":\"https://example.com\",\"phone\":"),
+                APPLICATION.replace("\"phone\":", "\"recruiterEmail\":\"other@example.com\",\"phone\":")};
+    }
+
+    @ParameterizedTest
+    @CsvSource({"400,invalid_pdf", "404,job_not_found", "413,upload_too_large", "415,unsupported_resume",
+            "422,invalid_recruiter_email", "502,email_upstream_failure", "503,email_unavailable"})
+    void returnsConsistentServiceErrors(int statusCode, String code) throws Exception {
+        when(service.sendApplicationEmail(any(), any())).thenThrow(new ApiFailure(statusCode, code, "Safe detail"));
+        mvc.perform(multipart(PATH).part(application(APPLICATION), resume()))
+                .andExpect(status().is(statusCode)).andExpect(jsonPath("$.code").value(code))
+                .andExpect(jsonPath("$.detail").value("Safe detail"));
+    }
+
+    @Test
+    void sanitizesUnexpectedErrors() throws Exception {
+        when(service.sendApplicationEmail(any(), any())).thenThrow(new IllegalStateException("private"));
+        mvc.perform(multipart(PATH).part(application(APPLICATION), resume()))
+                .andExpect(status().isInternalServerError()).andExpect(jsonPath("$.code").value("internal_error"));
+    }
+
+    @Test
+    void rejectsLegacyJson() throws Exception {
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(APPLICATION))
+                .andExpect(status().isUnsupportedMediaType());
         verifyNoInteractions(service);
     }
 
     @Test
-    void rejectsMalformedJobUuid() throws Exception {
-        send("{\"jobId\":\"invalid\"}").andExpect(status().isBadRequest());
+    void requiresApplicationJsonMediaTypeEvenForReadableVendorJson() throws Exception {
+        MockPart part = application(APPLICATION);
+        part.getHeaders().setContentType(MediaType.parseMediaType("application/vnd.example+json"));
+        mvc.perform(multipart(PATH).part(part, resume()))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
         verifyNoInteractions(service);
     }
 
     @Test
-    void currentlyReturnsServerErrorForMissingJob() throws Exception {
-        when(service.sendApplicationEmail(any(EmailRequestDTO.class)))
-                .thenThrow(new IllegalArgumentException("Job post not found"));
-
-        send(REQUEST).andExpect(status().isInternalServerError())
-                .andExpect(content().string(FAILURE));
+    void usesProblemDetailsForUnsupportedMethods() throws Exception {
+        mvc.perform(get(PATH)).andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.code").value("request_failed"));
+        verifyNoInteractions(service);
     }
 
-    @Test
-    void returnsGenericServerErrorWhenSendingFails() throws Exception {
-        when(service.sendApplicationEmail(any(EmailRequestDTO.class)))
-                .thenThrow(new IOException("Mock transport failure"));
-
-        send(REQUEST).andExpect(status().isInternalServerError())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
-                .andExpect(content().string(FAILURE));
+    private MockPart application(String json) {
+        var part = new MockPart("application", json.getBytes(StandardCharsets.UTF_8));
+        part.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        return part;
     }
 
-    @Test
-    void currentlyPassesEmptyRequestToServiceWithoutFieldValidation() throws Exception {
-        var empty = new EmailRequestDTO();
-        when(service.sendApplicationEmail(empty)).thenThrow(new IllegalArgumentException("Missing job ID"));
-
-        send("{}").andExpect(status().isInternalServerError())
-                .andExpect(content().string(FAILURE));
-        verify(service).sendApplicationEmail(empty);
-    }
-
-    private ResultActions send(String body) throws Exception {
-        return mvc.perform(post("/email/send").contentType(MediaType.APPLICATION_JSON).content(body));
+    private MockPart resume() throws Exception {
+        var bytes = java.nio.file.Files.readAllBytes(java.nio.file.Path.of("api-tests/email/synthetic-resume.pdf"));
+        var part = new MockPart("resume", "synthetic-resume.pdf", bytes);
+        part.getHeaders().setContentType(MediaType.APPLICATION_PDF);
+        return part;
     }
 }

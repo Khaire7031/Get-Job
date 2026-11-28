@@ -1,13 +1,10 @@
-
 package com.pdk.job.controller;
 
 import java.util.List;
 import java.util.UUID;
-
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
+import jakarta.validation.Valid;
+import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
-
 import com.pdk.job.dto.JobPostRequestDTO;
 import com.pdk.job.entity.JobPost;
 import com.pdk.job.service.JobPostService.JobPostService;
@@ -15,41 +12,28 @@ import com.pdk.job.service.JobPostService.JobPostService;
 @RestController
 @RequestMapping("/api/job-posts")
 public class JobPostController {
+    private final JobPostService jobs;
 
-    private final JobPostService jobPostService;
-
-    public JobPostController(JobPostService jobPostService) {
-        this.jobPostService = jobPostService;
+    public JobPostController(JobPostService jobs) {
+        this.jobs = jobs;
     }
 
-    // Create a job post
     @PostMapping
-    public ResponseEntity<?> createJobPost(
-            @RequestBody JobPostRequestDTO request) {
-        try {
-            JobPost savedJob = jobPostService.createJobPost(request);
-            return ResponseEntity.status(HttpStatus.CREATED).body(savedJob);
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
+    public ResponseEntity<JobPost> createJobPost(@Valid @RequestBody JobPostRequestDTO request) {
+        String field = request.invalidContactField();
+        if (field != null) {
+            throw new ApiFailure(400, "invalid_job_contact", "Supply a valid URL or mailbox for " + field + ".");
         }
+        return ResponseEntity.status(HttpStatus.CREATED).body(jobs.createJobPost(request));
     }
 
-    // Get all job posts
     @GetMapping
-    public ResponseEntity<List<JobPost>> getAllJobPosts() {
-        List<JobPost> jobs = jobPostService.getAllJobPosts();
-        return ResponseEntity.ok(jobs);
+    public List<JobPost> getAllJobPosts() {
+        return jobs.getAllJobPosts();
     }
 
-    // Get a job post by ID
     @GetMapping("/{id}")
-    public ResponseEntity<?> getJobPostById(@PathVariable UUID id) {
-        try {
-            JobPost job = jobPostService.getJobPostById(id);
-            return ResponseEntity.ok(job);
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(e.getMessage());
-        }
+    public JobPost getJobPostById(@PathVariable UUID id) {
+        return jobs.getJobPostById(id);
     }
 }

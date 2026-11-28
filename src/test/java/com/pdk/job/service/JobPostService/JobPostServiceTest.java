@@ -165,7 +165,7 @@ class JobPostServiceTest {
         when(repository.findById(ID)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.getJobPostById(ID))
-                .isInstanceOf(IllegalArgumentException.class).hasMessage("Job post not found with ID: " + ID);
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("The requested job could not be found.");
         verify(repository).findById(ID);
     }
 

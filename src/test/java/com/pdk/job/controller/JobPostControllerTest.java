@@ -41,7 +41,7 @@ class JobPostControllerTest {
 
         mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"jobTitle":"Engineer","postUrl":null,"keySkills":["Java"]}
+                                {"jobTitle":"Engineer","companyName":"Example Labs","postUrl":null,"keySkills":["Java"]}
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
@@ -86,13 +86,13 @@ class JobPostControllerTest {
     }
 
     @Test
-    void returnsPlainTextNotFoundForUnknownUuid() throws Exception {
-        String message = "Job post not found with ID: " + ID;
-        when(service.getJobPostById(ID)).thenThrow(new IllegalArgumentException(message));
+    void returnsProblemDetailForUnknownUuid() throws Exception {
+        String message = "The requested job could not be found.";
+        when(service.getJobPostById(ID)).thenThrow(new ApiFailure(404, "job_not_found", message));
 
         mvc.perform(get(PATH + "/{id}", ID)).andExpect(status().isNotFound())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
-                .andExpect(content().string(message));
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("job_not_found"));
     }
 
     @Test
@@ -109,23 +109,50 @@ class JobPostControllerTest {
     }
 
     @Test
-    void returnsPlainTextConflictForDuplicateUrl() throws Exception {
-        when(service.createJobPost(any(JobPostRequestDTO.class))).thenThrow(new IllegalArgumentException(DUPLICATE));
+    void returnsProblemDetailForDuplicateUrl() throws Exception {
+        when(service.createJobPost(any(JobPostRequestDTO.class))).thenThrow(new ApiFailure(409, "duplicate_job", DUPLICATE));
 
         mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"postUrl\":\"https://example.com/jobs/one\"}"))
+                        .content("{\"jobTitle\":\"Engineer\",\"companyName\":\"Example Labs\",\"postUrl\":\"https://example.com/jobs/one\"}"))
                 .andExpect(status().isConflict())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
-                .andExpect(content().string(DUPLICATE));
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("duplicate_job"));
     }
 
     @Test
-    void currentlyPassesEmptyObjectToServiceWithoutFieldValidation() throws Exception {
-        when(service.createJobPost(any(JobPostRequestDTO.class))).thenReturn(job());
-
+    void rejectsEmptyObjectBeforeService() throws Exception {
         mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(status().isCreated());
-        verify(service).createJobPost(new JobPostRequestDTO());
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_fields"));
+        verifyNoInteractions(service);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "\"hrEmail\":\"a@example.com\\r\\nCc: b@example.com\"",
+            "\"hrEmail\":\"invalid\"",
+            "\"postUrl\":\"javascript:alert(1)\"",
+            "\"additionalContacts\":[{\"email\":\"invalid\"}]",
+            "\"applicationEmail\":\"invalid\"",
+            "\"additionalContacts\":[{\"linkedinUrl\":\"ftp://example.com/profile\"}]",
+            "\"companyWebsite\":\"https://user@example.com\""
+    })
+    void rejectsInvalidOptionalContactDetails(String field) throws Exception {
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobTitle\":\"Engineer\",\"companyName\":\"Example Labs\"," + field + "}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_job_contact"));
+        verifyNoInteractions(service);
+    }
+
+        @Test
+    void acceptsOptionalContactFieldsWhenValid() throws Exception {
+        when(service.createJobPost(any(JobPostRequestDTO.class))).thenReturn(job());
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content("""
+                {"jobTitle":"Engineer","companyName":"Example Labs","hrEmail":"recruiter@example.com",
+                 "applicationEmail":"applications@example.com","applicationUrl":"https://example.com/apply",
+                 "additionalContacts":[{"email":"contact@example.com"},
+                     {"linkedinUrl":"https://www.linkedin.com/in/example-contact/"}]}
+                """)).andExpect(status().isCreated());
+        verify(service).createJobPost(argThat(dto -> dto.getAdditionalContacts().size() == 2));
     }
 
     private JobPost job() {

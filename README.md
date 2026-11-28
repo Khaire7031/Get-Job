@@ -176,3 +176,74 @@ disposable PostgreSQL 18 Testcontainers instance. It will cover Flyway,
 Hibernate validation, persistence, and transaction behavior. The profile is
 pending Docker-backed verification. The default suite requires neither Docker
 nor a live database.
+
+## Submit a job application
+
+Send `POST /email/send` as `multipart/form-data` with exactly two parts.
+
+| Part | Content type | Required contents |
+| --- | --- | --- |
+| `application` | `application/json` | `jobId` (UUID), `candidateName`, `candidateEmail`, `phone`, and `replySharingConsent: true` |
+| `resume` | `application/pdf` | A readable, unencrypted PDF of at most 5,242,880 bytes |
+
+Optional application fields are `linkedin`, `github`, `leetcode`, `hackerrank`, and
+`geeksforgeeks`. Supply absolute HTTP or HTTPS URLs. The full request limit is
+6,291,456 bytes. Migrate JSON-only callers to multipart and upload the resume
+bytes in place of the retired `resumeLink`. Success remains HTTP 200 with
+`Application email sent successfully!`.
+
+The service reads the recruiter address from the job, sends from the configured
+Gmail account, and copies the candidate when their mailbox is distinct from
+the recruiter. The candidate and platform appear in Reply-To, with duplicates
+removed. Ask the candidate to affirmatively accept this disclosure before
+submission.
+
+> I understand that this application is sent through Get Job Now and that
+> recruiter replies may also be received by Get Job Now for application-related
+> communication.
+
+Recruiter replies can contain personal or confidential information. How Reply
+and Reply All populate recipients depends on the mail client. Keep the email
+endpoint private until authentication, authorization, rate limits, abuse
+prevention, and privacy controls are implemented.
+
+Resume checks include the size, PDF signature and structural parsing, and reject
+encrypted PDFs. Structural validation does not provide malware scanning.
+Resumes are used for delivery and are not permanently stored by the application.
+Configure the authorized sender, platform contact, logo link, and social URLs
+with the non-secret `email.*` properties. Gmail still uses the existing OAuth
+Testing configuration and `gmail.send` scope.
+
+Errors include an HTTP status, a safe detail, and a stable `code` in
+`application/problem+json`. Typical responses are 400 for invalid application or
+PDF structure, 404 for a missing job, 409 for duplicate job creation, 413 for an
+oversized upload, 415 for an unsupported format, 422 for unusable stored job
+data, 502 for an upstream failure, 503 for missing email configuration, and 500
+for unexpected failures. New job records require a title and company. Optional
+recruiter and source fields are validated when supplied.
+
+Use the [REST Client fixtures](api-tests/README.md) with a synthetic resume.
+Open the [offline email preview](docs/previews/application-email-preview.html)
+for the fictional rendering. To regenerate it, run
+`.mvnw.cmd -Dtest=EmailTemplateTest -Dgjn.generatePreview=true test`.
+Browser rendering does not verify Gmail or Outlook rendering. Live delivery
+and reply behavior require a separately approved controlled test.
+
+### Optional professional introduction
+
+Applications may include `education` and `institution` (150 characters each),
+`experienceSummary` (500 characters), `skills` (12 items of up to 60 characters),
+and `certifications` (five items of up to 150 characters). List entries must
+be nonblank strings. The API rejects unsafe controls and accepts Unicode
+text. Missing, null, and empty optional fields leave the corresponding
+information out of the email. Lists are trimmed and deduplicated
+case-insensitively for rendering. List only certifications you hold and
+write experience summaries as first-person sentences.
+
+The same candidate-supplied facts appear in HTML and plain text. Phone and
+email appear in the compact text-only signature. The recruiter strip carries
+the original listing link when available, explains reply addressing, and
+links to the support contact. The footer uses the supplied logo and social
+icons. Open the [full preview](docs/previews/application-email-preview.html)
+or the [minimal preview](docs/previews/application-email-minimal-preview.html)
+to review both paths.

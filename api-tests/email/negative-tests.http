@@ -1,37 +1,111 @@
 @baseUrl = http://localhost:3000
+@boundary = GetJobNowNegativeBoundary
 
-# WARNING: The email endpoint may send real mail when Gmail is configured.
-# Use an isolated local app with Gmail credentials absent or its transport mocked.
-
-### Reject malformed JSON (400)
-# @name sendMalformedEmail
-POST {{baseUrl}}/email/send
-Content-Type: application/json
-
-{
-
-### Reject malformed job UUID (400)
-# @name sendEmailWithMalformedJobId
-POST {{baseUrl}}/email/send
-Content-Type: application/json
-
-{
-  "jobId": "not-a-uuid"
-}
-
-### Submit an unseeded job ID (currently 500)
-# @name sendEmailForUnknownJob
-POST {{baseUrl}}/email/send
-Content-Type: application/json
-
-{
-  "jobId": "00000000-0000-4000-8000-000000000099",
-  "candidateEmail": "candidate@example.com"
-}
-
-### Submit an empty object (currently 500)
-# @name sendEmptyEmailRequest
+### Legacy JSON is rejected (415)
 POST {{baseUrl}}/email/send
 Content-Type: application/json
 
 {}
+
+### Missing resume (400)
+POST {{baseUrl}}/email/send
+Content-Type: multipart/form-data; boundary={{boundary}}
+
+--{{boundary}}
+Content-Disposition: form-data; name="application"
+Content-Type: application/json
+
+{"jobId":"00000000-0000-4000-8000-000000000001","candidateName":"Example Candidate","candidateEmail":"candidate@example.com","phone":"+919000000000","replySharingConsent":true}
+--{{boundary}}--
+
+### False consent is rejected before any database or Gmail call (400)
+POST {{baseUrl}}/email/send
+Content-Type: multipart/form-data; boundary={{boundary}}
+
+--{{boundary}}
+Content-Disposition: form-data; name="application"
+Content-Type: application/json
+
+{"jobId":"00000000-0000-4000-8000-000000000001","candidateName":"Example Candidate","candidateEmail":"candidate@example.com","phone":"+919000000000","replySharingConsent":false}
+--{{boundary}}
+Content-Disposition: form-data; name="resume"; filename="synthetic-resume.pdf"
+Content-Type: application/pdf
+
+< ./synthetic-resume.pdf
+--{{boundary}}--
+
+### Invalid PDF bytes (415)
+POST {{baseUrl}}/email/send
+Content-Type: multipart/form-data; boundary={{boundary}}
+
+--{{boundary}}
+Content-Disposition: form-data; name="application"
+Content-Type: application/json
+
+{"jobId":"00000000-0000-4000-8000-000000000001","candidateName":"Example Candidate","candidateEmail":"candidate@example.com","phone":"+919000000000","replySharingConsent":true}
+--{{boundary}}
+Content-Disposition: form-data; name="resume"; filename="synthetic-resume.pdf"
+Content-Type: application/pdf
+
+This is fictional plain text.
+--{{boundary}}--
+
+### Malformed JSON application part (400)
+POST {{baseUrl}}/email/send
+Content-Type: multipart/form-data; boundary={{boundary}}
+
+--{{boundary}}
+Content-Disposition: form-data; name="application"
+Content-Type: application/json
+
+{
+--{{boundary}}
+Content-Disposition: form-data; name="resume"; filename="synthetic-resume.pdf"
+Content-Type: application/pdf
+
+< ./synthetic-resume.pdf
+--{{boundary}}--
+
+### Malformed UUID is rejected before lookup (400)
+POST {{baseUrl}}/email/send
+Content-Type: multipart/form-data; boundary={{boundary}}
+
+--{{boundary}}
+Content-Disposition: form-data; name="application"
+Content-Type: application/json
+
+{"jobId":"invalid","candidateName":"Example Candidate","candidateEmail":"candidate@example.com","phone":"+919000000000","replySharingConsent":true}
+--{{boundary}}
+Content-Disposition: form-data; name="resume"; filename="synthetic-resume.pdf"
+Content-Type: application/pdf
+
+< ./synthetic-resume.pdf
+--{{boundary}}--
+
+### Invalid professional information (400 before service)
+POST {{baseUrl}}/email/send
+Content-Type: multipart/form-data; boundary={{boundary}}
+
+--{{boundary}}
+Content-Disposition: form-data; name="application"
+Content-Type: application/json
+
+{
+  "jobId": "00000000-0000-4000-8000-000000000001",
+  "candidateName": "Example Candidate",
+  "candidateEmail": "candidate@example.com",
+  "phone": "+919000000000",
+  "replySharingConsent": true,
+  "skills": [
+    " "
+  ],
+  "certifications": [
+    42
+  ]
+}
+--{{boundary}}
+Content-Disposition: form-data; name="resume"; filename="synthetic-resume.pdf"
+Content-Type: application/pdf
+
+< ./synthetic-resume.pdf
+--{{boundary}}--

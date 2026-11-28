@@ -1,144 +1,165 @@
-
 package com.pdk.job.service.EmailService;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.stereotype.Component;
+import org.springframework.web.util.HtmlUtils;
+import org.springframework.web.util.UriUtils;
+
 import com.pdk.job.dto.EmailRequestDTO;
+import com.pdk.job.entity.JobPost;
 
+@Component
 public class EmailTemplate {
+    private static final Pattern SLOT = Pattern.compile("\\{\\{([a-zA-Z]+)\\}\\}");
+    private static final String PROFILES = "Please find my professional profiles below for your reference:";
+    private static final String FACILITATED = "This application is facilitated by Get Job Now";
+    private static final String SOURCE = " based on the ";
+    private static final String HIRING = "We would be delighted to support your future recruitment needs.";
+    private static final String CONTACT = "Get in touch";
+    private final String template;
+    private final List<Link> social;
+    private final String logoUrl;
 
-        public static String generateSubject(
-                        EmailRequestDTO request,
-                        String jobTitle) {
+    record Link(String id, String label, String url) {}
+    record InlineAsset(String id, String path, String type, byte[] bytes) {}
+    record Rendered(String html, String plain, List<InlineAsset> assets) {}
 
-                return "Application for " + jobTitle
-                                + " - " + request.getCandidateName();
+    public EmailTemplate(@Value("${email.instagram}") String instagram, @Value("${email.youtube}") String youtube,
+            @Value("${email.whatsapp}") String whatsapp, @Value("${email.logo-url}") String logoUrl) throws IOException {
+        template = new ClassPathResource("templates/application-email.html").getContentAsString(StandardCharsets.UTF_8);
+        this.logoUrl = EmailInput.url(logoUrl);
+        social = List.of(new Link("instagram", "Instagram", EmailInput.url(instagram)),
+                new Link("youtube", "YouTube", EmailInput.url(youtube)),
+                new Link("whatsapp", "WhatsApp", EmailInput.url(whatsapp)));
+    }
+
+    static List<Link> profiles(EmailRequestDTO request) {
+        return List.of(new Link("linkedin", "LinkedIn", request.getLinkedin()),
+                new Link("github", "GitHub", request.getGithub()),
+                new Link("leetcode", "LeetCode", request.getLeetcode()),
+                new Link("hackerrank", "HackerRank", request.getHackerrank()),
+                new Link("geeksforgeeks", "GeeksforGeeks", request.getGeeksforgeeks()));
+    }
+
+    public static String generateSubject(EmailRequestDTO request, String jobTitle) {
+        return "Application for " + jobTitle + " - " + request.getCandidateName();
+    }
+
+    Rendered render(EmailRequestDTO request, JobPost job, String support) throws IOException {
+        var assets = new ArrayList<InlineAsset>();
+        String firstName = job.getHrFirstName();
+        String greeting = EmailInput.text(firstName, 80) && firstName.matches("[\\p{L}\\p{M} .\u2019'-]+")
+                ? "Dear " + firstName.strip() + "," : "Dear Hiring Team,";
+        String opening = opening(job);
+        String introduction = CandidateIntroduction.compose(request);
+        String resume = "Please find my resume attached for your consideration. I would also be grateful if you could "
+                + "consider my profile for other relevant opportunities at " + job.getCompanyName() + " in the future.";
+        String email = request.getCandidateEmail();
+        String phone = request.getPhone();
+        String phoneLink = EmailInput.phone(phone);
+        String post = EmailInput.url(job.getPostUrl());
+
+        List<Link> profiles = profiles(request).stream()
+                .map(link -> new Link(link.id(), link.label(), EmailInput.url(link.url())))
+                .filter(link -> link.url() != null).toList();
+        List<Link> footer = new ArrayList<>(social);
+        footer.add(new Link("email", "Email", mailto(support)));
+
+        String logo = EmailImages.image(assets, "logo", "Get Job Now", 36, true);
+        if (!logo.isEmpty() && logoUrl != null) {
+            logo = anchor(logoUrl, logo);
         }
+        Map<String, String> slots = Map.ofEntries(
+                Map.entry("greeting", escape(greeting)),
+                Map.entry("opening", escape(opening)
+                        + (post == null ? "" : " " + blueLink(post, "(Job Post)")) + "."),
+                Map.entry("introduction", introduction.isEmpty() ? "" : "<p style=\"margin:0 0 13px\">" + escape(introduction) + "</p>"),
+                Map.entry("resume", escape(resume)),
+                Map.entry("profiles", profiles.isEmpty() ? "" : "<p style=\"margin:0 0 13px\">" + PROFILES + "<br>"
+                        + row(profiles, assets, 27, false) + "</p>"),
+                Map.entry("name", escape(request.getCandidateName())),
+                Map.entry("email", anchor(mailto(email), escape(email))),
+                Map.entry("phone", phoneLink == null ? escape(phone) : anchor("tel:" + phoneLink, escape(phone))),
+                Map.entry("source", FACILITATED + (post == null ? "" : SOURCE + blueLink(post, "original job post")) + ". "),
+                Map.entry("hiring", HIRING),
+                Map.entry("support", blueLink(mailto(support), CONTACT)),
+                Map.entry("logo", logo),
+                Map.entry("footer", row(footer, assets, 25, true)));
 
-        public static String generateBody(
-                        EmailRequestDTO request,
-                        String jobTitle,
-                        String companyName) {
+        String html = SLOT.matcher(template).replaceAll(match -> Matcher.quoteReplacement(slots.get(match.group(1))));
+        String plain = greeting + "\n\n" + opening + (post == null ? "" : " (Job Post)") + ".\n"
+                + (post == null ? "" : "Job Post: " + post + "\n") + "\n"
+                + (introduction.isEmpty() ? "" : introduction + "\n\n") + resume + "\n\n"
+                + (profiles.isEmpty() ? "" : PROFILES + "\n" + links(profiles) + "\n")
+                + "Thank you for your time and consideration.\n\nBest regards,\n"
+                + request.getCandidateName() + "\n" + phone + "\n" + email + "\n\n"
+                + FACILITATED + (post == null ? "" : SOURCE + "original job post") + ". "
+                + HIRING + " " + CONTACT + ": " + support
+                + "\n\nGet Job Now · Find. Apply. Get Hired.\n" + links(footer);
+        return new Rendered(html, plain, List.copyOf(assets));
+    }
 
-                StringBuilder email = new StringBuilder();
-
-                email.append("<html><body>");
-
-                email.append("<p>Dear Hiring Team,</p>");
-
-                email.append("<p>");
-                email.append("I am writing to apply for the <b>")
-                                .append(escapeHtml(jobTitle))
-                                .append("</b> position at <b>")
-                                .append(escapeHtml(companyName))
-                                .append("</b>.");
-                email.append("</p>");
-
-                email.append("<p>");
-                email.append("Please find my profile and resume links below ")
-                                .append("for your consideration.");
-                email.append("</p>");
-
-                email.append("<p>");
-                email.append("<b>Name:</b> ")
-                                .append(escapeHtml(request.getCandidateName()))
-                                .append("<br>");
-
-                email.append("<b>Email:</b> ")
-                                .append(escapeHtml(request.getCandidateEmail()))
-                                .append("<br>");
-
-                email.append("<b>Phone:</b> ")
-                                .append(escapeHtml(request.getPhone()));
-                email.append("</p>");
-
-                email.append("<p><b>Professional Profiles:</b><br>");
-
-                appendLink(email, "LinkedIn", request.getLinkedin());
-                appendLink(email, "GitHub", request.getGithub());
-                appendLink(email, "LeetCode", request.getLeetcode());
-                appendLink(email, "HackerRank", request.getHackerrank());
-                appendLink(email, "GeeksforGeeks", request.getGeeksforgeeks());
-                appendLink(email, "Resume / CV", request.getResumeLink());
-
-                email.append("</p>");
-
-                email.append("<p>");
-                email.append("Thank you for your time and consideration. ")
-                                .append("I look forward to hearing from you.");
-                email.append("</p>");
-
-                // Default candidate signature
-                email.append("<p>");
-                email.append("Best regards,<br>");
-                email.append("<b>")
-                                .append(escapeHtml(request.getCandidateName()))
-                                .append("</b><br>");
-
-                email.append(escapeHtml(request.getPhone()))
-                                .append("<br>");
-
-                email.append(escapeHtml(request.getCandidateEmail()));
-                email.append("</p>");
-
-                email.append("</body></html>");
-
-                email.append("<table style='margin-top:20px; font-family:Arial,sans-serif;'>");
-
-                email.append("<tr><td>Best regards,</td></tr>");
-
-                email.append("<tr><td style='font-weight:bold; color:#222222;'>")
-                                .append(escapeHtml(request.getCandidateName()))
-                                .append("</td></tr>");
-
-                email.append("<tr><td style='color:#2563eb; font-weight:bold;'>")
-                                .append("Get Job Now")
-                                .append("</td></tr>");
-
-                email.append("<tr><td style='padding-top:10px;'>")
-                                .append("<img src='https://t4.ftcdn.net/jpg/01/32/53/51/360_F_132535148_X7mM3k8egQ5QrR5dMLyi9zrvBC2dYCyw.jpg' ")
-                                .append("alt='Get Job Now' width='250' ")
-                                .append("style='display:block; max-width:100%; height:auto;'>")
-                                .append("</td></tr>");
-
-                email.append("</table>");
-
-                return email.toString();
+    private static String opening(JobPost job) {
+        String location = job.getLocation();
+        String base = "I am writing to apply for the " + job.getJobTitle() + " position at " + job.getCompanyName();
+        if (EmailInput.text(location, 160)) {
+            String clean = location.strip();
+            Pattern locationWord = Pattern.compile("(?<![\\p{L}\\p{N}])" + Pattern.quote(clean)
+                    + "(?![\\p{L}\\p{N}])", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+            if (!locationWord.matcher(job.getJobTitle()).find() && !locationWord.matcher(job.getCompanyName()).find()) {
+                base += ", " + clean;
+            }
         }
+        return base;
+    }
 
-        private static void appendLink(
-                        StringBuilder email,
-                        String label,
-                        String url) {
-
-                if (url == null || url.isBlank()) {
-                        return;
-                }
-
-                String trimmedUrl = url.trim();
-
-                // Only allow HTTP and HTTPS links
-                if (!trimmedUrl.startsWith("https://")
-                                && !trimmedUrl.startsWith("http://")) {
-                        return;
-                }
-
-                email.append("<a href=\"")
-                                .append(escapeHtml(trimmedUrl))
-                                .append("\">")
-                                .append(escapeHtml(label))
-                                .append("</a><br>");
+    private static String links(List<Link> links) {
+        StringBuilder plain = new StringBuilder();
+        for (Link link : links) {
+            if (link.url() != null) {
+                plain.append(link.label()).append(": ").append(link.url()).append('\n');
+            }
         }
+        return plain.toString();
+    }
 
-        private static String escapeHtml(String value) {
-
-                if (value == null) {
-                        return "";
-                }
-
-                return value
-                                .replace("&", "&amp;")
-                                .replace("<", "&lt;")
-                                .replace(">", "&gt;")
-                                .replace("\"", "&quot;")
-                                .replace("'", "&#39;");
+    private static String row(List<Link> links, List<InlineAsset> assets, int size, boolean circular)
+            throws IOException {
+        var items = new ArrayList<String>();
+        for (Link link : links) {
+            if (link.url() != null) {
+                String icon = EmailImages.image(assets, link.id(), link.label(), size,
+                        circular || link.id().equals("geeksforgeeks"));
+                String spacing = circular ? "margin-right:5px" : "margin:4px 7px 0 0";
+                items.add("<span style=\"display:inline-block;vertical-align:middle;" + spacing + "\">"
+                        + anchor(link.url(), icon.isEmpty() ? escape(link.label()) : icon) + "</span>");
+            }
         }
+        return String.join(" ", items);
+    }
+
+    static String escape(String value) {
+        return HtmlUtils.htmlEscape(value, StandardCharsets.UTF_8.name());
+    }
+
+    private static String mailto(String mailbox) {
+        int at = mailbox.lastIndexOf('@');
+        return "mailto:" + UriUtils.encode(mailbox.substring(0, at), StandardCharsets.UTF_8) + mailbox.substring(at);
+    }
+
+    private static String blueLink(String href, String content) {
+        return "<a href=\"" + escape(href) + "\" style=\"color:#1155CC;text-decoration:underline\">"
+                + content + "</a>";
+    }
+
+    private static String anchor(String href, String content) {
+        return "<a href=\"" + escape(href) + "\" style=\"color:inherit\">" + content + "</a>";
+    }
 }

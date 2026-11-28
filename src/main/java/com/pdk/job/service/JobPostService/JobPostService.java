@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import com.pdk.job.dto.JobPostRequestDTO;
+import com.pdk.job.controller.ApiFailure;
 import com.pdk.job.entity.JobPost;
 import com.pdk.job.repository.JobPostRepository;
 
@@ -36,8 +37,7 @@ public class JobPostService {
 
                 if (request.getPostUrl() != null
                                 && jobPostRepository.existsByPostUrl(request.getPostUrl())) {
-                        throw new IllegalArgumentException(
-                                        DUPLICATE_POST_MESSAGE);
+                        throw new ApiFailure(409, "duplicate_job", DUPLICATE_POST_MESSAGE);
                 }
 
                 try {
@@ -104,7 +104,7 @@ public class JobPostService {
                         if (e.getCause() instanceof ConstraintViolationException violation
                                         && "23505".equals(violation.getSQLState())
                                         && POST_URL_CONSTRAINT.equals(violation.getConstraintName())) {
-                                throw new IllegalArgumentException(DUPLICATE_POST_MESSAGE, e);
+                                throw new ApiFailure(409, "duplicate_job", DUPLICATE_POST_MESSAGE, e);
                         }
                         throw e;
                 } catch (Exception e) {
@@ -121,7 +121,6 @@ public class JobPostService {
         // Get a job post by ID
         public JobPost getJobPostById(UUID id) {
                 return jobPostRepository.findById(id)
-                                .orElseThrow(() -> new IllegalArgumentException(
-                                                "Job post not found with ID: " + id));
+                                .orElseThrow(() -> new ApiFailure(404, "job_not_found", "The requested job could not be found."));
         }
 }

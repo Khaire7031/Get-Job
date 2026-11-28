@@ -1,64 +1,29 @@
 @baseUrl = http://localhost:3000
 
-### Create a fictional job (201, writes a record)
-# Use an isolated local database. Change postUrl before a new run if already used.
+### Create a fictional job in a disposable database (201, writes a record)
+# Replace hrEmail with a tester-controlled mailbox only for separately approved live acceptance.
 # @name createJob
 POST {{baseUrl}}/api/job-posts
 Content-Type: application/json
 
 {
-  "sourcePlatform": "Example Job Board",
-  "postUrl": "https://example.com/posts/java-engineer-001",
-  "originalPostText": "Example Labs is hiring a Java engineer.",
-  "postImageUrl": "https://example.com/images/job.png",
-  "postedByName": "Jordan Example",
-  "postedByLinkedin": "https://example.com/profiles/jordan",
-  "postedByDesignation": "Recruiter",
-  "postedByImageUrl": "https://example.com/images/recruiter.png",
-  "postedDateText": "Today",
-  "visibility": "Public",
+  "sourcePlatform": "LINKEDIN",
+  "postUrl": "https://www.linkedin.com/posts/example-labs_fictional-job-listing",
+  "originalPostText": "Example Labs is hiring a backend engineer for a fictional team.",
+  "postedByName": "Morgan Example",
   "companyName": "Example Labs",
-  "companyLinkedinUrl": "https://example.com/companies/example-labs",
   "companyWebsite": "https://example.com",
-  "jobTitle": "Java Engineer",
-  "location": "Example City",
-  "workMode": "Remote",
-  "employmentType": "Full-time",
-  "experience": "3 years",
-  "salary": null,
-  "domain": "Software",
-  "project": "Job board",
-  "jobDescription": "Build and test services.",
-  "keySkills": [
-    "Java",
-    "PostgreSQL"
-  ],
-  "hashtags": [
-    "Hiring",
-    "Java"
-  ],
-  "hrName": "Jordan Example",
-  "hrFirstName": "Jordan",
-  "hrLastName": "Example",
-  "hrDesignation": "Recruiter",
-  "hrLinkedinUrl": "https://example.com/profiles/jordan",
+  "jobTitle": "Backend & Agent Engineer",
+  "location": "Remote",
+  "workMode": "REMOTE",
+  "jobDescription": "Build and maintain example APIs.",
+  "keySkills": ["Java", "PostgreSQL"],
+  "hashtags": ["Hiring"],
+  "hrName": "Morgan Example",
+  "hrFirstName": "Morgan",
   "hrEmail": "recruiter@example.com",
-  "additionalContacts": [
-    {
-      "name": "Taylor Example",
-      "designation": "Talent Partner",
-      "linkedinUrl": "https://example.com/profiles/taylor",
-      "email": "alternate@example.com",
-      "contactType": "Recruiter"
-    }
-  ],
-  "applicationEmail": "applications@example.com",
-  "applicationUrl": "https://example.com/apply",
-  "applicationInstructions": "Include your resume.",
-  "applicationDeadline": "2030-12-31"
+  "additionalContacts": []
 }
 
 ### Read the job created above (200, read-only)
-# Run createJob in this file first.
-# @name getCreatedJob
 GET {{baseUrl}}/api/job-posts/{{createJob.response.body.$.id}}

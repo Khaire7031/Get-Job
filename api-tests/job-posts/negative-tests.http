@@ -23,5 +23,6 @@ Content-Type: application/json
 
 {
   "jobTitle": "Duplicate Java Engineer",
+  "companyName": "Example Labs",
   "postUrl": "https://example.com/posts/java-engineer-001"
 }

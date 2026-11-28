@@ -1,21 +1,63 @@
 @baseUrl = http://localhost:3000
+@jobId = 00000000-0000-4000-8000-000000000001
+@boundary = GetJobNowApplicationBoundary
 
-### Send an application using a mocked transport (200)
-# WARNING: This request may send a real email when Gmail is configured.
-# Use only a local app with a mocked Gmail transport and an isolated job with fictional hrEmail.
-# @name sendApplication
+### Complete introduction. CAN SEND REAL EMAIL. Use mocked transport or an approved owner-controlled job.
 POST {{baseUrl}}/email/send
+Content-Type: multipart/form-data; boundary={{boundary}}
+
+--{{boundary}}
+Content-Disposition: form-data; name="application"
+Content-Type: application/json
+
+{
+  "jobId": "4134b320-78ee-45ec-a3c8-8e0d7379be78",
+    "candidateName": "Pranav Khaire",
+    "candidateEmail": "pranav.22110507@viit.ac.in",
+    "phone": "+91 9689818674",
+    "linkedin": "https://www.linkedin.com/in/pranav-khaire-java-developer/",
+    "github": "https://github.com/Khaire7031",
+    "leetcode": "https://leetcode.com/u/Khaire7031/",
+    "hackerrank": "https://www.hackerrank.com/",
+    "geeksforgeeks": "https://www.geeksforgeeks.org/",
+  "replySharingConsent": true,
+  "education": "B.Tech in Information Technology",
+  "institution": "Example Institute",
+  "skills": [
+    "Java",
+    "Spring Boot",
+    "REST APIs"
+  ],
+  "experienceSummary": "I developed an inventory API as part of a team project.",
+  "certifications": [
+    "Example Developer Certificate"
+  ]
+}
+--{{boundary}}
+Content-Disposition: form-data; name="resume"; filename="Pranav_Deepak_Khaire_CV.pdf"
+Content-Type: application/pdf
+
+< ./Pranav_Deepak_Khaire_CV.pdf
+--{{boundary}}--
+
+### Minimal application. CAN SEND REAL EMAIL. Use mocked transport or an approved owner-controlled job.
+POST {{baseUrl}}/email/send
+Content-Type: multipart/form-data; boundary={{boundary}}
+
+--{{boundary}}
+Content-Disposition: form-data; name="application"
 Content-Type: application/json
 
 {
   "jobId": "{{jobId}}",
-  "candidateName": "Avery Example",
+  "candidateName": "Example Candidate",
   "candidateEmail": "candidate@example.com",
-  "phone": "+1-202-555-0100",
-  "linkedin": "https://example.com/profiles/avery",
-  "github": "https://example.com/code/avery",
-  "leetcode": "https://example.com/leetcode/avery",
-  "hackerrank": "https://example.com/hackerrank/avery",
-  "geeksforgeeks": "https://example.com/geeksforgeeks/avery",
-  "resumeLink": "https://example.com/resumes/avery"
+  "phone": "+919000000000",
+  "replySharingConsent": true
 }
+--{{boundary}}
+Content-Disposition: form-data; name="resume"; filename="synthetic-resume.pdf"
+Content-Type: application/pdf
+
+< ./synthetic-resume.pdf
+--{{boundary}}--

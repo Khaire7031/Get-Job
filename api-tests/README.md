@@ -1,40 +1,44 @@
 # Manual API tests
 
-Open this folder in VS Code and install the REST Client extension. Open an
-`.http` file and select **Send Request** above the desired request. Each file
-defines `@baseUrl = http://localhost:3000`. Edit that line for a different
-local address. To manage the URL centrally, remove the file-level declarations
-from your local copies and define `baseUrl` under the REST Client environment
-settings below.
+Open these `.http` files in VS Code with the REST Client extension. Set `baseUrl` for your local instance. Use a disposable database for job writes. Maven tests use a mocked Gmail client and do not require a running app.
 
-Use a local application attached to a disposable database for job creation
-and duplicate checks. Keep Gmail credentials absent for negative email checks.
-The successful email example requires an application with a mocked Gmail
-transport. The default application has a real transport when configured.
-Fictional addresses alone do not prevent delivery attempts.
-
-| File | How to run it |
+| Fixture | What it exercises |
 | --- | --- |
-| `health/health.http` | Read-only health check. Expect plain-text 200. |
-| `job-posts/create-job.http` | Creates a database record. Expect 201 and copy the returned `id`. The second request reads it back using a same-file reference and returns 200. Change the post URL for a fresh create if the example is already seeded. |
-| `job-posts/get-all-jobs.http` | Read-only list. Expect a JSON array and 200. |
-| `job-posts/get-job-by-id.http` | Set `jobId` to an existing disposable job UUID. Expect JSON and 200. |
-| `job-posts/negative-tests.http` | Use an unseeded UUID for 404. Malformed UUID and JSON return 400. Seed the exact URL in the duplicate request first to obtain 409. The duplicate request can create a row if the URL is absent. |
-| `email/send-email.http` | With a mocked transport and a disposable job that has an `hrEmail`, set `jobId` and expect 200. A configured live transport may send a real email. |
-| `email/negative-tests.http` | Use an isolated app with Gmail disabled or mocked. Malformed JSON and UUID return 400. An unseeded UUID and an empty object currently return 500. |
+| `health/health.http` | Read-only `200` health check. |
+| `job-posts/create-job.http` | Creates a fictional record with `201`, then reads it by UUID. Change the post URL when reseeding. |
+| `job-posts/get-all-jobs.http` | Read-only listing with a JSON array. |
+| `job-posts/get-job-by-id.http` | Set `jobId` to a disposable job UUID for a `200` JSON response. |
+| `job-posts/negative-tests.http` | Unknown UUID `404`, malformed requests `400`, and duplicate URL `409` when the exact URL is seeded. The duplicate example can create a row when the URL is absent. |
+| `email/send-email.http` | **Can send real email.** Use a mocked transport or a separately approved run with both inboxes controlled by the tester. |
+| `email/negative-tests.http` | Exercises invalid paths that fail before Gmail. Run with Gmail disabled or mocked. |
 
-To reuse an ID across files, copy it from the create response and add a local
-VS Code settings entry. Select **REST Client: Switch Environment** and choose
-`gjn-local` before sending a request that uses `{{jobId}}`. Named response
-variables are used within the create file.
+## Multipart application
 
-```json
-{
-  "rest-client.environmentVariables": {
-    "gjn-local": {
-      "baseUrl": "http://localhost:3000",
-      "jobId": "00000000-0000-4000-8000-000000000001"
-    }
-  }
-}
-```
+Copy the disposable job UUID to `jobId` in [send-email.http](email/send-email.http). The fixture sends exactly two parts, an `application/json` part named `application` and an `application/pdf` file named `resume`. REST Client includes [synthetic-resume.pdf](email/synthetic-resume.pdf) from the local directory. The PDF contains fictional content only. The resume limit is 5 MiB and the entire request limit is 6 MiB.
+
+The application needs the job UUID, candidate name, one candidate mailbox, phone, and the JSON boolean `replySharingConsent: true`. Five profile URLs are optional. A successful response is plain-text `200` with `Application email sent successfully!`. API errors use `application/problem+json` and a stable `code`.
+
+The fixture's fictional addresses are placeholders. If live testing is separately approved, substitute owner-controlled candidate and recruiter mailboxes and use a fictional development job. For other testing, rely on the automated Maven mocks. A local app configured with Gmail credentials uses the real transport.
+
+## Reply-sharing disclosure
+
+Show this disclosure before submission and require an explicit affirmative choice.
+
+> I understand that this application is sent through Get Job Now and that recruiter replies may also be received by Get Job Now for application-related communication.
+
+A candidate receives the application in CC when they are a separate recipient. Compatible clients may address replies to both the candidate and Get Job Now. Those replies can contain personal or confidential information and recipients can edit the addresses. Keep the endpoint private until the application has authentication, authorization, rate limits, abuse prevention, and the required privacy controls.
+
+## Professional introduction examples
+
+The send fixture has two requests that can send real email. The complete
+example supplies education, institution, skills, experience summary,
+certifications, and profile links. The minimal example exercises the original
+required fields and omits optional professional information and profiles.
+Both use fictional details and the same synthetic PDF.
+
+Education and institution allow 150 characters each, experience summary allows
+500, skills allow up to 12 entries of 60 characters each, and certifications
+allow up to five entries of 150 characters each. Array entries must be nonblank
+strings. The negative fixture includes an invalid professional-information
+request that fails before the email service. Keep any locally customized
+recipient or candidate address out of shared fixtures.
