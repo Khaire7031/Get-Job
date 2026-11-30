@@ -1,6 +1,37 @@
 # Get Job Now authentication architecture
 
-Status: JWT approved by the owner for GJN-AUTH-002. GJN-AUTH-004 adds development-only JWT login, refresh, logout and current-user lookup. The GJN-AUTH-003 registration contract remains in effect. See the [database design](authentication-database-design.md) and [original assessment](../codex-evidence/GJN-AUTH-001.md).
+The owner approved JWT in GJN-AUTH-002. GJN-AUTH-003 defines the registration
+contract, and GJN-AUTH-004 adds development-only JWT login, refresh, logout
+and current-user lookup. [Database design](authentication-database-design.md) · [Original assessment](../codex-evidence/GJN-AUTH-001.md)
+
+## Google Sign-In and account linking
+
+Google Identity Services supplies a signed ID credential to the browser.
+Spring Security's separate Nimbus decoder verifies RS256 against Google's HTTPS
+key set. The backend checks issuer, sole client audience, authorized party if
+present, expiry, issue time, nonce, subject and verified email claims. Google's
+subject identifies the linked account. A change in Google email or name never
+rewrites the local profile or transfers ownership.
+
+The API issues one-use nonces bound to a secure browser cookie and an operation.
+Linking also binds the attempt to the authenticated account and requires the
+current password at completion. HTTPS, same-origin requests, cookie-backed CSRF
+and persistent IP, password and mailbox throttles protect the endpoints.
+Third-party addresses outside Google's authority need a fresh mailbox OTP for
+creation or linking. Previously linked subjects use their existing identity
+and account status for returning sign-in.
+
+Active password accounts require explicit linking. For a pending candidate with
+verified Google mailbox ownership, the account update clears the pending
+password and registration binding and invalidates its open OTP within the
+account and identity transaction. New and converted Google candidates have a
+null password hash. A missing or invalid Google display name blocks account
+creation. Returning candidates keep their existing name.
+
+Google sign-in issues the existing JWT and rotating refresh cookie. The
+feature requires the registration, JWT and Google flags in development, and
+production keeps its health-only gate.
+[Google setup and browser contract](../setup/google-sign-in-setup.md)
 
 ## Decision and rationale
 

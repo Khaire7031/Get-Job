@@ -24,10 +24,8 @@ final class DisposablePostgres {
         }
         String mode = required("GJN_IT_MODE");
         if ("neon-disposable".equals(mode)) {
-            // Pin the independently verified direct endpoint of the schema-only integration branch.
-            this.url = "jdbc:postgresql://ep-wispy-lake-be5tqix0.c-9.us-east-2.aws.neon.tech:5432/" + DATABASE
-                    + "?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory"
-                    + "&connectTimeout=10&socketTimeout=30";
+            NeonAuthIsolation.verifyEnvironment();
+            this.url = NeonAuthIsolation.URL;
         } else if ("local-disposable".equals(mode)) {
             String port = System.getenv("GJN_IT_PG_PORT");
             if (port == null || !port.matches("[0-9]{1,5}") || Integer.parseInt(port) < 1024
@@ -51,8 +49,9 @@ final class DisposablePostgres {
         // Read-only proof must succeed before any schema DDL.
         try {
             boolean approved = jdbc.sql("""
-                    SELECT current_database() = :db AND current_user = :role
-                        AND EXISTS (SELECT 1 FROM public.gjn_auth_integration_marker WHERE marker = :marker)
+                    SELECT current_database() = :db AND current_user = :role AND session_user = :role
+                        AND (SELECT count(*) = 1 AND count(*) FILTER (WHERE marker = :marker) = 1
+                             FROM public.gjn_auth_integration_marker)
                     """).param("db", DATABASE).param("role", ROLE).param("marker", marker)
                     .query(Boolean.class).single();
             if (approved) {

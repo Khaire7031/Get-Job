@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 import com.pdk.job.auth.config.JwtEnabled;
+import com.pdk.job.auth.dto.AuthRequestBody;
 import com.pdk.job.auth.dto.AuthenticatedUser;
 import com.pdk.job.auth.dto.RegistrationRequest;
 import com.pdk.job.auth.service.AuthRateLimiter;
@@ -42,8 +43,9 @@ public class TokenController {
     }
 
     @PostMapping(value = "/login", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<AccessResponse> login(@RequestBody JsonNode body, HttpServletRequest request,
+    public ResponseEntity<AccessResponse> login(@RequestBody AuthRequestBody input, HttpServletRequest request,
             HttpServletResponse response) {
+        JsonNode body = input.body();
         if (body == null || !body.isObject() || !Set.of("email", "password").containsAll(body.propertyNames())) {
             throw new ApiFailure(400, "invalid_request", "Supply email and password.");
         }
@@ -103,11 +105,11 @@ public class TokenController {
         }
     }
 
-    private static ApiFailure invalidCredentials() {
+    static ApiFailure invalidCredentials() {
         return new ApiFailure(401, "invalid_credentials", "Invalid credentials.");
     }
 
-    private static ResponseEntity<AccessResponse> granted(RefreshSessions.Grant grant) {
+    static ResponseEntity<AccessResponse> granted(RefreshSessions.Grant grant) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.SET_COOKIE, cookie(grant.refreshToken(), grant.cookieLifetime()).toString())
                 .body(new AccessResponse(grant.accessToken(), "Bearer", grant.expiresIn(), grant.user()));

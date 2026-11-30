@@ -22,12 +22,15 @@ public record RegistrationRequest(String fullName, String email, String password
                 throw new ApiFailure(400, "unsupported_registration_field", "Supply only supported registration fields.");
             }
         }
-        String suppliedName = string(body, "fullName");
+        return new RegistrationRequest(validatedName(string(body, "fullName")), email(body), password(body, minPasswordLength));
+    }
+
+    public static String validatedName(String suppliedName) {
         String name = suppliedName.strip();
         if (name.isBlank() || name.codePointCount(0, name.length()) > 120 || unsafe(suppliedName)) {
             throw new ApiFailure(400, "invalid_registration_input", "Supply a valid full name.");
         }
-        return new RegistrationRequest(name, email(body), password(body, minPasswordLength));
+        return name;
     }
 
     public static String email(JsonNode body) {
@@ -58,7 +61,7 @@ public record RegistrationRequest(String fullName, String email, String password
         return "RegistrationRequest[redacted]";
     }
 
-    private static boolean validEmail(String email) {
+    public static boolean validEmail(String email) {
         if (email.length() > 254 || !EMAIL.matcher(email).matches()) {
             return false;
         }

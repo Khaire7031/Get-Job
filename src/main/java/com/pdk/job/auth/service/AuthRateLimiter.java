@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 @Service
 @RegistrationEnabled
 public class AuthRateLimiter {
-    public enum Action { REGISTER, RESEND, VERIFY, LOGIN }
+    public enum Action { REGISTER, RESEND, VERIFY, LOGIN, GOOGLE_LINK, GOOGLE_MAILBOX }
 
     private final JdbcClient db;
     private final Clock clock;
@@ -38,7 +38,7 @@ public class AuthRateLimiter {
     }
 
     public boolean allowEmail(Action action, String email) {
-        return take("email:" + action.name(), email, emailLimit);
+        return take("email:" + action.name(), email, action == Action.GOOGLE_MAILBOX ? Math.min(5, emailLimit) : emailLimit);
     }
 
     // One auto-committed statement per admission. A rejected request never rolls back a prior admission.

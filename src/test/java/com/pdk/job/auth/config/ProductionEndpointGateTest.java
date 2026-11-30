@@ -19,7 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringJUnitWebConfig(ProductionEndpointGateTest.Web.class)
 @ActiveProfiles("production")
 @TestPropertySource(properties = {"gjn.auth.registration-enabled=true", "gjn.auth.jwt-enabled=true",
-        "gjn.auth.legacy-development-endpoints-enabled=true"})
+        "gjn.auth.legacy-development-endpoints-enabled=true", "gjn.auth.google-sign-in-enabled=true"})
 class ProductionEndpointGateTest {
     @Autowired private WebApplicationContext context;
 
@@ -33,7 +33,8 @@ class ProductionEndpointGateTest {
                     .andExpect(jsonPath("$.code").value("authentication_required"));
         }
         for (String path : new String[]{"/api/job-posts", "/email/send", "/api/auth/login", "/api/auth/register",
-                "/api/auth/resend-otp", "/api/auth/verify-email", "/api/auth/refresh", "/api/auth/logout"}) {
+                "/api/auth/resend-otp", "/api/auth/verify-email", "/api/auth/refresh", "/api/auth/logout",
+                "/api/auth/google", "/api/auth/google/attempt", "/api/auth/google/link", "/api/auth/google/link/attempt"}) {
             mvc.perform(post(path)).andExpect(status().isUnauthorized());
         }
     }

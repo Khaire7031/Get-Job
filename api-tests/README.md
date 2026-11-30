@@ -77,3 +77,12 @@ rotate once and then present the earlier cookie with valid CSRF. Expect `401`,
 then verify the replacement cookie and bearer token both fail. Re-bootstrap
 CSRF after logout before testing a repeated logout. Use fictional inputs only
 and avoid saving live tokens in fixture source.
+
+## Google Sign-In fixtures
+
+`auth/google-sign-in.http` and `auth/google-link.http` show the same-origin
+requests and expected responses. A valid credential comes from the Google
+Identity Services popup with the nonce issued to that browser. Keep the CSRF,
+attempt and refresh cookies in the same browser and keep live credentials out
+of fixture files. Use `auth/negative-tests.http` for request rejection checks.
+[Google Sign-In setup](../docs/setup/google-sign-in-setup.md)

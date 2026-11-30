@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -58,6 +59,15 @@ class TokenSecurityTest {
         when(limits.allowEmail(any(), anyString())).thenReturn(true);
         mvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+    }
+
+    @Test
+    void googleRoutesAreDisabledByDefault() throws Exception {
+        var csrf = csrf();
+        for (String suffix : List.of("", "/attempt", "/link", "/link/attempt")) {
+            mvc.perform(post("/api/auth/google" + suffix).secure(true).cookie(csrf.cookie())
+                    .header("X-CSRF-TOKEN", csrf.header())).andExpect(status().isUnauthorized());
+        }
     }
 
     @Test

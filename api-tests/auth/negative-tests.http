@@ -72,3 +72,25 @@ Content-Type: application/json
 X-CSRF-TOKEN: {{invalidLoginCsrf.response.body.$.token}}
 
 {"email":"unknown@example.com","password":"Fictional-Invalid-Password"}
+
+### With Google enabled, missing CSRF returns 403.
+POST {{baseUrl}}/api/auth/google/attempt
+Origin: {{baseUrl}}
+
+### A foreign origin is rejected with 403 before the Google flow.
+OPTIONS {{baseUrl}}/api/auth/google
+Origin: https://other.example
+Access-Control-Request-Method: POST
+
+### Malformed credential or missing browser proof returns generic 401.
+POST {{baseUrl}}/api/auth/google
+Origin: {{baseUrl}}
+X-CSRF-TOKEN: {{invalidLoginCsrf.response.body.$.token}}
+Content-Type: application/json
+
+{"credential":"GOOGLE_GIS_ID_TOKEN_PLACEHOLDER"}
+
+### Valid CSRF with no bearer authentication returns 401.
+POST {{baseUrl}}/api/auth/google/link/attempt
+Origin: {{baseUrl}}
+X-CSRF-TOKEN: {{invalidLoginCsrf.response.body.$.token}}

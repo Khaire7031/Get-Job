@@ -1,0 +1,33 @@
+@baseUrl = https://localhost:8443
+@credential = GOOGLE_GIS_ID_TOKEN_PLACEHOLDER
+@mailboxCode = MAILBOX_OTP_PLACEHOLDER
+
+### Use one trusted TLS origin and cookie jar. See docs/setup/google-sign-in-setup.md.
+# @name googleCsrf
+GET {{baseUrl}}/api/auth/csrf
+
+### Capture nonce and retain the HttpOnly attempt cookie.
+# @name googleAttempt
+POST {{baseUrl}}/api/auth/google/attempt
+Origin: {{baseUrl}}
+X-CSRF-TOKEN: {{googleCsrf.response.body.$.token}}
+
+### Use the GIS popup callback for googleAttempt.response.body.$.nonce.
+### Run the live runbook in one browser. These requests illustrate the API shape.
+POST {{baseUrl}}/api/auth/google
+Origin: {{baseUrl}}
+X-CSRF-TOKEN: {{googleCsrf.response.body.$.token}}
+Content-Type: application/json
+
+{"credential":"{{credential}}"}
+
+### Only after 202 mailbox_verification_required, reuse the attempt and credential.
+POST {{baseUrl}}/api/auth/google
+Origin: {{baseUrl}}
+X-CSRF-TOKEN: {{googleCsrf.response.body.$.token}}
+Content-Type: application/json
+
+{"credential":"{{credential}}","code":"{{mailboxCode}}"}
+
+### 200 returns accessToken, tokenType Bearer, expiresIn and user.
+### The __Host-gjn-refresh cookie stays in the browser. Bootstrap CSRF again before refresh.

@@ -5,6 +5,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 import com.pdk.job.auth.config.RegistrationEnabled;
+import com.pdk.job.auth.dto.AuthRequestBody;
 import com.pdk.job.auth.dto.RegistrationRequest;
 import com.pdk.job.auth.dto.VerifyEmailRequest;
 import com.pdk.job.auth.service.AuthRateLimiter;
@@ -42,10 +43,10 @@ public class AuthController {
     }
 
     @PostMapping(value = "/register", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<RegistrationResponse> register(@RequestBody JsonNode body,
+    public ResponseEntity<RegistrationResponse> register(@RequestBody AuthRequestBody body,
             @CookieValue(name = ATTEMPT_COOKIE, required = false) String cookie,
             HttpServletRequest request, HttpServletResponse response) {
-        var input = RegistrationRequest.parse(body, minPasswordLength);
+        var input = RegistrationRequest.parse(body.body(), minPasswordLength);
         boolean admitted = admit(Action.REGISTER, input.normalizedEmail(), request, response);
         String secret = browserSecret(cookie) == null ? challenges.newRegistrationSecret() : cookie;
         if (admitted) {
@@ -59,10 +60,10 @@ public class AuthController {
     }
 
     @PostMapping(value = "/resend-otp", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<RegistrationResponse> resend(@RequestBody JsonNode body,
+    public ResponseEntity<RegistrationResponse> resend(@RequestBody AuthRequestBody body,
             @CookieValue(name = ATTEMPT_COOKIE, required = false) String cookie,
             HttpServletRequest request, HttpServletResponse response) {
-        String email = normalizedEmail(body, Set.of("email"));
+        String email = normalizedEmail(body.body(), Set.of("email"));
         if (admit(Action.RESEND, email, request, response)) {
             process(() -> {
                 registration.resend(email, browserSecret(cookie));
@@ -73,10 +74,10 @@ public class AuthController {
     }
 
     @PostMapping(value = "/verify-email", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<Void> verify(@RequestBody JsonNode body,
+    public ResponseEntity<Void> verify(@RequestBody AuthRequestBody body,
             @CookieValue(name = ATTEMPT_COOKIE, required = false) String cookie,
             HttpServletRequest request, HttpServletResponse response) {
-        var input = VerifyEmailRequest.parse(body);
+        var input = VerifyEmailRequest.parse(body.body());
         if (!admit(Action.VERIFY, input.normalizedEmail(), request, response)
                 || !process(() -> registration.verify(input.normalizedEmail(), browserSecret(cookie), input.otp()))) {
             throw new ApiFailure(400, "invalid_verification", "The verification could not be completed.");

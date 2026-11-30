@@ -14,6 +14,7 @@ import com.pdk.job.auth.config.RegistrationConfig;
 import com.pdk.job.auth.dto.RegistrationRequest;
 import com.pdk.job.auth.entity.User;
 import com.pdk.job.auth.repository.UserRepository;
+import com.pdk.job.controller.ApiFailure;
 import com.pdk.job.entity.JobPost;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.persistence.EntityManagerFactory;
@@ -67,7 +68,8 @@ class AuthPostgresIT {
         application.getEnvironment().setActiveProfiles("development", "auth-integration");
         application.getEnvironment().getPropertySources().addFirst(new MapPropertySource("auth-it", Map.of(
                 "gjn.auth.registration-enabled", "true", "gjn.auth.jwt-enabled", "true",
-                "gjn.auth.otp-hmac-key", randomKey(), "gjn.auth.jwt-signing-key", randomKey())));
+                "gjn.auth.otp-hmac-key", randomKey(), "gjn.auth.jwt-signing-key", randomKey(),
+                "gjn.auth.google-sign-in-enabled", "true")));
         application.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance());
         application.registerBean("integrationClock", Clock.class, () -> clock, bean -> bean.setPrimary(true));
         application.registerBean(VerificationEmailDelivery.class, this::captureOnlyDelivery);
@@ -104,7 +106,7 @@ class AuthPostgresIT {
     @Test
     @Timeout(120) // This case performs two Flyway runs over the remote link.
     void freshMigrationAndUpgradeFromPopulatedV1() {
-        assertEquals(5, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
+        assertEquals(6, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
                 .query(Integer.class).single());
         String upgradeSchema = fixture.newSchema();
         fixture.create(admin, upgradeSchema);
@@ -120,9 +122,166 @@ class AuthPostgresIT {
             latest.validate();
             assertEquals("Synthetic legacy job", upgrade.sql("SELECT job_title FROM job_posts WHERE id = :id")
                     .param("id", job).query(String.class).single());
-            assertEquals("5", latest.info().current().getVersion().getVersion());
+            assertEquals("6", latest.info().current().getVersion().getVersion());
         } finally {
             fixture.drop(admin, upgradeSchema);
+        }
+    }
+
+    @Test
+    @Timeout(120)
+    void upgradeFromV5PreservesExistingUsersJobsAndIdentities() {
+        String schema = fixture.newSchema();
+        fixture.create(admin, schema);
+        try (var pool = fixture.pool(schema)) {
+            fixture.flyway(pool, schema, "5").migrate();
+            var upgrade = JdbcClient.create(pool);
+            UUID job = UUID.randomUUID();
+            UUID user = UUID.randomUUID();
+            UUID otherUser = UUID.randomUUID();
+            UUID identity = UUID.randomUUID();
+            String email = email();
+            upgrade.sql("INSERT INTO job_posts (id, job_title) VALUES (:id, 'V5 fixture job')")
+                    .param("id", job).update();
+            upgrade.sql("""
+                    INSERT INTO users (id, full_name, email, normalized_email, role, status, email_verified_at)
+                    VALUES (:id, 'V5 fixture candidate', :email, :email, 'CANDIDATE', 'ACTIVE', CURRENT_TIMESTAMP)
+                    """).param("id", user).param("email", email).update();
+            upgrade.sql("""
+                    INSERT INTO users (id, full_name, email, normalized_email, role, status)
+                    VALUES (:id, 'Second fixture candidate', :email, :email, 'CANDIDATE', 'PENDING_VERIFICATION')
+                    """).param("id", otherUser).param("email", email()).update();
+            upgrade.sql("""
+                    INSERT INTO user_identities (id, user_id, provider, provider_subject)
+                    VALUES (:id, :user, 'GOOGLE', 'v5-fixture-subject')
+                    """).param("id", identity).param("user", user).update();
+            var latest = fixture.flyway(pool, schema, null);
+            assertEquals(1, latest.migrate().migrationsExecuted);
+            latest.validate();
+            assertEquals("6", latest.info().current().getVersion().getVersion());
+            assertEquals("V5 fixture job", upgrade.sql("SELECT job_title FROM job_posts WHERE id = :id")
+                    .param("id", job).query(String.class).single());
+            assertEquals(user, upgrade.sql("SELECT id FROM users WHERE normalized_email = :email AND status = 'ACTIVE'")
+                    .param("email", email).query(UUID.class).single());
+            assertEquals(identity, upgrade.sql("""
+                    SELECT id FROM user_identities WHERE user_id = :user AND provider = 'GOOGLE'
+                        AND provider_subject = 'v5-fixture-subject'
+                    """).param("user", user).query(UUID.class).single());
+            assertEquals(0, upgrade.sql("SELECT count(*) FROM google_auth_attempts").query(Integer.class).single());
+            assertEquals(1, upgrade.sql("""
+                    SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema()
+                        AND indexname = 'ix_google_auth_attempts_expiry'
+                    """).query(Integer.class).single());
+            assertThrows(DataIntegrityViolationException.class, () -> upgrade.sql("""
+                    INSERT INTO user_identities (id, user_id, provider, provider_subject)
+                    VALUES (:id, :user, 'GOOGLE', 'v5-fixture-subject')
+                    """).param("id", UUID.randomUUID()).param("user", otherUser).update());
+            assertThrows(DataIntegrityViolationException.class, () -> upgrade.sql("""
+                    INSERT INTO user_identities (id, user_id, provider, provider_subject)
+                    VALUES (:id, :user, 'GOOGLE', 'orphan-fixture-subject')
+                    """).param("id", UUID.randomUUID()).param("user", UUID.randomUUID()).update());
+            assertThrows(DataIntegrityViolationException.class, () -> upgrade.sql("""
+                    INSERT INTO user_identities (id, user_id, provider, provider_subject)
+                    VALUES (:id, :user, 'GOOGLE', 'second-fixture-subject')
+                    """).param("id", UUID.randomUUID()).param("user", user).update());
+        } finally {
+            fixture.drop(admin, schema);
+        }
+    }
+
+    @Test
+    void googlePendingTakeoverDiscardsPasswordAndOldOtpAndIssuesStandardSession() {
+        var accounts = application.getBean(GoogleAccounts.class);
+        String email = email();
+        String browser = challenges.newRegistrationSecret();
+        register(email, browser);
+        String oldCode = issued(email).code();
+        var identity = google(email, UUID.randomUUID().toString());
+        var grant = accounts.signIn(identity, false);
+        assertEquals("CANDIDATE", grant.user().role());
+        assertTrue(db.sql("SELECT password_hash IS NULL FROM users WHERE normalized_email = :email")
+                .param("email", email).query(Boolean.class).single());
+        assertFalse(registrations.verify(email, browser, oldCode));
+        assertTrue(sessions.login(email, PASSWORD).isEmpty());
+        var changed = google(email(), identity.subject());
+        assertEquals(grant.user(), accounts.signIn(changed, false).user());
+        var rotated = sessions.refresh(grant.refreshToken()).orElseThrow();
+        sessions.logout(rotated.refreshToken());
+        assertTrue(sessions.refresh(rotated.refreshToken()).isEmpty());
+        db.sql("UPDATE users SET status = 'DISABLED' WHERE id = :id").param("id", grant.user().id()).update();
+        assertThrows(ApiFailure.class, () -> accounts.signIn(identity, false));
+    }
+
+    @Test
+    void googleRequiresPasswordAndKeepsIdentityWithItsOriginalOwner() {
+        var accounts = application.getBean(GoogleAccounts.class);
+        String first = email();
+        String second = email();
+        for (String address : List.of(first, second)) {
+            String browser = challenges.newRegistrationSecret();
+            register(address, browser);
+            assertTrue(registrations.verify(address, browser, issued(address).code()));
+        }
+        var identity = google(first, UUID.randomUUID().toString());
+        var firstUser = sessions.login(first, PASSWORD).orElseThrow().user();
+        var secondUser = sessions.login(second, PASSWORD).orElseThrow().user();
+        String hash = passwordHash(first);
+        assertThrows(ApiFailure.class, () -> accounts.signIn(identity, false));
+        assertThrows(ApiFailure.class, () -> accounts.link(firstUser, identity, "wrong password", false));
+        accounts.link(firstUser, identity, PASSWORD, false);
+        assertEquals(firstUser, accounts.signIn(identity, false).user());
+        assertEquals(hash, passwordHash(first));
+        assertThrows(ApiFailure.class, () -> accounts.link(secondUser, google(second, identity.subject()), PASSWORD, false));
+    }
+
+    @Test
+    void concurrentGoogleCreationRollsBackLosingUserAndCannotReplayAnAttempt() throws Exception {
+        var accounts = application.getBean(GoogleAccounts.class);
+        var attempts = application.getBean(GoogleAttempts.class);
+        var attempt = attempts.begin(null);
+        assertFalse(attempts.claim(UUID.randomUUID(), attempt.nonce(), attempt.browser()));
+        assertFalse(attempts.claim(null, attempt.nonce(), challenges.newRegistrationSecret()));
+        var claims = race(() -> attempts.claim(null, attempt.nonce(), attempt.browser()),
+                () -> attempts.claim(null, attempt.nonce(), attempt.browser()));
+        assertEquals(1, claims.stream().filter(Boolean::booleanValue).count());
+        String subject = UUID.randomUUID().toString();
+        String first = email();
+        String second = email();
+        race(() -> googleLoginOrConflict(accounts, google(first, subject)),
+                () -> googleLoginOrConflict(accounts, google(second, subject)));
+        assertEquals(1, db.sql("SELECT count(*) FROM users WHERE normalized_email IN (:first, :second)")
+                .param("first", first).param("second", second).query(Integer.class).single());
+        assertTrue(accounts.owner(subject).isPresent());
+    }
+
+    @Test
+    void googleThirdPartyEmailRequiresBoundMailboxProof() {
+        var accounts = application.getBean(GoogleAccounts.class);
+        var attempts = application.getBean(GoogleAttempts.class);
+        var attempt = attempts.begin(null);
+        var identity = new GoogleCredentials.Identity(UUID.randomUUID().toString(), email(),
+                "Fictional Candidate", attempt.nonce(), false);
+        assertThrows(ApiFailure.class, () -> accounts.signIn(identity, false));
+        assertTrue(attempts.claim(null, attempt.nonce(), attempt.browser()));
+        attempts.sendMailboxCode(null, identity, attempt.browser(), identity.name());
+        String code = issued(identity.email()).code();
+        assertFalse(attempts.confirmMailbox(null, identity, challenges.newRegistrationSecret(), code));
+        assertTrue(attempts.confirmMailbox(null, identity, attempt.browser(), code));
+        assertFalse(attempts.confirmMailbox(null, identity, attempt.browser(), code));
+        assertEquals(identity.email(), accounts.signIn(identity, true).user().email());
+    }
+
+    private static GoogleCredentials.Identity google(String email, String subject) {
+        return new GoogleCredentials.Identity(subject, email, "Fictional Candidate", "a".repeat(43), true);
+    }
+
+    private static boolean googleLoginOrConflict(GoogleAccounts accounts, GoogleCredentials.Identity identity) {
+        try {
+            accounts.signIn(identity, false);
+            return true;
+        } catch (ApiFailure conflict) {
+            assertEquals("invalid_credentials", conflict.code());
+            return false;
         }
     }
 
@@ -351,7 +510,7 @@ class AuthPostgresIT {
     @EnableTransactionManagement
     @EnableJpaRepositories(basePackageClasses = UserRepository.class)
     @Import({RegistrationConfig.class, VerificationChallengeService.class, RegistrationService.class,
-            JwtTokens.class, RefreshSessions.class})
+            JwtTokens.class, RefreshSessions.class, GoogleAccounts.class, GoogleAttempts.class})
     static class DatabaseConfig {
         @Bean JdbcClient jdbcClient(DataSource dataSource) {
             return JdbcClient.create(dataSource);

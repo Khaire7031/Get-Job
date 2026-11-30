@@ -18,6 +18,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.config.ObjectPostProcessor;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -28,6 +29,7 @@ import org.springframework.security.oauth2.server.resource.web.DefaultBearerToke
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfException;
+import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
@@ -93,20 +95,40 @@ public class ApiSecurityConfig {
         @Bean
         @Order(1)
         SecurityFilterChain tokenEndpoints(HttpSecurity http, UrlBasedCorsConfigurationSource apiCors,
-                CookieCsrfTokenRepository csrf, JwtTokens jwt, RefreshSessions sessions) throws Exception {
+                CookieCsrfTokenRepository csrf, JwtTokens jwt, RefreshSessions sessions,
+                @Value("${gjn.auth.google-sign-in-enabled:false}") boolean google) throws Exception {
             common(http, apiCors);
             var bearer = new DefaultBearerTokenResolver();
             http.securityMatcher("/api/auth/login", "/api/auth/refresh", "/api/auth/logout", "/api/auth/me",
-                            "/api/auth/csrf")
-                    .csrf(config -> config.csrfTokenRepository(csrf))
-                    .authorizeHttpRequests(routes -> routes
-                            .requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
-                            .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
-                            .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
-                            .anyRequest().denyAll())
+                            "/api/auth/csrf", "/api/auth/google", "/api/auth/google/attempt",
+                            "/api/auth/google/link", "/api/auth/google/link/attempt")
+                    .csrf(config -> config.csrfTokenRepository(csrf)
+                            .withObjectPostProcessor(new ObjectPostProcessor<CsrfFilter>() {
+                                @Override
+                                public <O extends CsrfFilter> O postProcess(O filter) {
+                                    // Keep CSRF enabled on the Google link POSTs even with a bearer token.
+                                    filter.setRequireCsrfProtectionMatcher(CsrfFilter.DEFAULT_CSRF_MATCHER);
+                                    return filter;
+                                }
+                            }))
+                    .authorizeHttpRequests(routes -> {
+                        if (google) {
+                            routes.requestMatchers(HttpMethod.POST, "/api/auth/google", "/api/auth/google/attempt").permitAll();
+                            routes.requestMatchers(HttpMethod.POST, "/api/auth/google/link", "/api/auth/google/link/attempt")
+                                    .authenticated();
+                        }
+                        routes.requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
+                                .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
+                                .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
+                                .anyRequest().denyAll();
+                    })
                     .oauth2ResourceServer(resource -> resource
-                            .bearerTokenResolver(request -> (request.getContextPath() + "/api/auth/me").equals(request.getRequestURI())
-                                    ? bearer.resolve(request) : null)
+                            .bearerTokenResolver(request -> {
+                                String path = request.getRequestURI().substring(request.getContextPath().length());
+                                return "/api/auth/me".equals(path) || google && List.of(
+                                        "/api/auth/google/link", "/api/auth/google/link/attempt").contains(path)
+                                        ? bearer.resolve(request) : null;
+                            })
                             .authenticationEntryPoint((request, response, failure) ->
                                     problem(response, 401, "Unauthorized", "authentication_required"))
                             .jwt(config -> config.decoder(jwt.decoder()).jwtAuthenticationConverter(token -> {

@@ -52,7 +52,11 @@ The profile and explicit opt-in are both required. The fixture constructs a loop
 
 | Prepared test | Expected result |
 | --- | --- |
-| Fresh V1–V5 and V1-to-V5 upgrade with a fictional job | Both paths validate. The seeded V1 row survives. Hibernate validates mappings on the fresh schema. |
+| Fresh V1–V6 and V1-to-V6 upgrade with a fictional job | Both paths validate. The seeded V1 row survives. Hibernate validates mappings on the fresh schema. |
+| Populated V5 to V6 | Exactly one migration runs. Seeded job, candidate and linked identity survive. The new attempt table and expiry index exist and identity uniqueness and foreign keys still reject invalid writes. |
+| Google pending conversion and account linking | Conversion removes the old password and OTP. Linking preserves the existing password and identity owner. Disabled accounts cannot sign in. |
+| Concurrent Google identity creation and nonce use | At most one user is created for the subject, a losing insert rolls back, and exactly one concurrent nonce claim succeeds. |
+| Third-party mailbox proof | A new identity requires a bound mailbox code and cannot replay a consumed code. |
 | Concurrent duplicate registration and unique constraint | One normalized candidate and bound challenge. Direct duplicate insertion is rejected. |
 | Browser binding, failed attempt and concurrent activation | Wrong browser cannot consume. Wrong code counter persists. Exactly one activation succeeds and preserves the original Argon2id hash. |
 | Concurrent resend | One replacement in the cooldown window, with the previous challenge invalidated. |
@@ -189,9 +193,10 @@ Java trust store. It still requires the Maven profile, fixed database
 gjn_auth_integration, dedicated role gjn_auth_it and the locally supplied
 marker before any test DDL. Confirm the branch and endpoint again before
 each future run. Keep test environment variables process-local and do not
-use the repository environment file. The same Maven profile and test command
-apply after setting GJN_IT_MODE=neon-disposable plus the private credential
-and marker. The suite creates and cleans only random fixture schemas.
+use the repository environment file. Use the authenticated Windows launcher
+documented below for Neon. It passes the verified target and private marker
+to the integration Maven process. The suite creates and cleans only random
+fixture schemas.
 
 Keep the branch for the next acceptance phase. After separate deletion
 approval, reverify the ID and run neon branches delete
@@ -207,6 +212,168 @@ assertions, including Flyway validation and the V1 seed-row check.
 The adapter now selects the fixture schema on each established connection.
 No V1–V5 migration SQL or production authentication code changed.
 See the evidence for run counts and sanitized initial errors.
+
+## GJN-AUTH-005 PostgreSQL preflight
+
+The authenticated Neon CLI matched the approved project
+`crimson-night-08574717`, schema-only branch `br-crimson-art-be1p218h`
+(`auth-integration-test`), and the branch-specific `gjn_auth_it` role.
+The connection string obtained privately for that branch matched the pinned
+direct hostname, dedicated database and role. The JDBC probe used
+`sslmode=verify-full` with the existing Java trust store and ran a read-only
+check for the database, role, backend TLS indicator and a single isolation
+marker. The connection and query returned, but the combined proof was
+inconclusive. The run stopped before creating any schemas or running Flyway.
+No project resources or database records were modified. The branch was
+preserved and temporary credential variables were cleared.
+
+The nine existing scenarios, four Google scenarios and added populated V5
+upgrade scenario await execution. Keep the 120-second fixture deadline for
+the migration scenarios. Before another attempt, independently confirm the
+expected marker and certificate-verified client TLS for the direct endpoint.
+The separate offline run passed 221 Maven tests, including 87 authentication
+tests, with zero failures, errors or skips. All 20 SQLite importer checks passed.
+[GJN-AUTH-005 evidence](../codex-evidence/GJN-AUTH-005.md)
+
+### Isolation diagnosis follow-up
+
+Separate read-only probes confirmed the pinned endpoint, database,
+`current_user`, `session_user` and certificate-verified JDBC connection.
+The row in `pg_stat_ssl` for the current backend returned a non-null
+`ssl=false`. This explains the combined preflight rejection and leaves the
+required backend TLS check failed. The marker table exists and contains one
+row. The independently expected UUID was unavailable in the provisioning
+records, runbook and process configuration. A target-derived marker value
+cannot establish the expected identity.
+
+Keep the run blocked until both prerequisites are independently verified.
+Obtain the original expected UUID from the owner through private
+process-local configuration and resolve the backend TLS check for the pinned
+endpoint before starting Maven with the PostgreSQL profile. This diagnosis
+performed no migrations or fixture writes and left all 14 scenarios pending.
+[Individual check results](../codex-evidence/GJN-AUTH-005.md#read-only-isolation-diagnosis)
+
+### Approved Neon policy and marker rotation
+
+The owner approved the scoped policy and a single marker rotation.
+Neon documents that its proxy accepts PostgreSQL client connections and
+opens a separate connection to compute. A direct endpoint selects the
+non-pooled route. pgJDBC `verify-full` authenticates the TLS peer and its
+hostname. PostgreSQL reports TLS on the connection its backend sees.
+These facts explain why backend metadata cannot attest to the client's
+TLS handshake. The observed `ssl=false` is consistent with this architecture.
+The public documentation does not guarantee that flag for every Neon session
+or establish the internal encryption configuration of this endpoint.
+[Neon connection options](https://neon.com/docs/connect/connect-from-any-app) ·
+[Neon proxy and compute](https://neon.com/docs/connect/connection-errors#couldnt-connect-to-compute-node) ·
+[Neon security](https://neon.com/docs/security/security-overview) ·
+[pgJDBC TLS](https://jdbc.postgresql.org/documentation/ssl/) ·
+[PostgreSQL backend TLS statistics](https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-PG-STAT-SSL-VIEW)
+
+For the explicitly approved Neon disposable target, require authenticated
+control-plane confirmation that project `crimson-night-08574717` maps branch
+`br-crimson-art-be1p218h` to the pinned direct hostname
+`ep-wispy-lake-be5tqix0.c-9.us-east-2.aws.neon.tech:5432`. Exclude branches
+`br-rapid-resonance-be8w29w7` and `br-broad-pine-bec1uzvl` and their endpoints
+before connecting. Require the exact pin, pgJDBC `sslmode=verify-full` using
+the trusted Java certificate store and standard hostname verification, plus
+matching `current_database()`, `current_user`, and `session_user` for
+`gjn_auth_integration` and `gjn_auth_it`. Require an exact match to a
+privately provisioned marker. Fail closed on unavailable or conflicting
+required evidence. Record backend TLS separately as a diagnostic only for
+this exact Neon path. Keep the backend TLS gate where PostgreSQL itself
+terminates client TLS. Reject unsupported providers and endpoints. If
+backend TLS is required for this verification, use an approved disposable
+PostgreSQL instance with server-side TLS and a trusted, hostname-matching
+certificate so both checks can be required.
+
+#### Marker reprovisioning procedure
+
+1. Reconfirm the project, branch, direct endpoint, dedicated database and
+   role using authenticated Neon CLI metadata. Compare endpoint ownership with
+   both excluded branches in the control plane and connect only to the pinned
+   disposable endpoint with the approved TLS policy. Check the database and
+   both role identities on the rotation connection. Stop if any check fails.
+2. Use `%LOCALAPPDATA%\GetJobNow\auth-integration\neon-marker.uuid` outside
+   Git. Before writing, verify the resolved directory is outside the repository,
+   is not a reparse point, and has a restricted Windows ACL. Grant access to
+   the owner or dedicated runner only, plus required OS principals. Generate a
+   new UUID with the Windows CSPRNG-backed `[Guid]::NewGuid()`. Save the UUID
+   alone in the private file without printing it. Stop if the path already
+   exists unexpectedly. Keep the candidate file through rollback or an
+   uncertain commit so its value is available for recovery.
+3. Use one JDBC transaction on the verified disposable connection. Bind the
+   privately stored UUID as a UUID parameter. Execute the following statements
+   in order, asserting each result before continuing. The marker row is not
+   exported. Roll back on any error, permission denial, unexpected row count,
+   or verification mismatch. Request separate approval for any permission or
+   schema change.
+
+   ```sql
+   BEGIN;
+   SET LOCAL lock_timeout = '5s';
+   LOCK TABLE public.gjn_auth_integration_marker IN SHARE ROW EXCLUSIVE MODE;
+   SELECT count(*) = 1 FROM public.gjn_auth_integration_marker;
+   UPDATE public.gjn_auth_integration_marker SET marker = ? WHERE marker <> ?;
+   SELECT count(*) = 1 AND count(*) FILTER (WHERE marker = ?) = 1
+     FROM public.gjn_auth_integration_marker;
+   COMMIT;
+   ```
+
+   Bind the same UUID to both update parameters and to the final query.
+   Require exactly one updated row and true from both queries. Commit only
+   then. For an uncertain commit, reconnect read-only and verify against the
+   stored value before deciding whether to retry.
+4. Reconnect with the same target and TLS checks and compare the marker
+   against the private file. Record only the success or failure and scope of
+   the rotation. Future runs should check the file permissions, parse one UUID
+   from the file with `Get-Content -Raw -LiteralPath`, and supply it as
+   `GJN_IT_MARKER` to the disposable test process only. Clear that variable
+   and `GJN_IT_PG_PASSWORD` in `finally`. Keep the marker out of source,
+   command arguments, shell history, CI outputs and reports.
+
+#### Focused regression cases for the proposed policy
+
+| Case | Fixture and expected result |
+| --- | --- |
+| Approved Neon path | Exact CLI mapping, pin, verified client TLS, database, both roles and independent marker pass. Backend `ssl=false` is recorded separately. |
+| Incorrect branch or project | Alter the authenticated metadata while keeping the hostname unchanged. Reject before JDBC. |
+| Production or development endpoint | Supply each excluded endpoint and test both corresponding branch IDs. Reject before JDBC, including conflicting metadata claiming it belongs to the approved branch. |
+| Incorrect database or role | Change the configured database or role, then independently vary `current_database()`, `current_user` and `session_user`. Reject every mismatch before any write. |
+| Missing or incorrect marker | Exercise a missing private file, absent marker row, different UUID and multiple rows. Reject each without writing. |
+| Missing TLS verification | Try absent mode, `require`, `verify-ca`, and an unapproved SSL factory or verifier. Reject before JDBC. |
+| Certificate verification failure | A local TLS test peer serves an untrusted chain. Expect handshake failure and no write. |
+| Hostname verification failure | A local peer uses a chain trusted by a test-process-only trust store and a certificate for a different hostname. Expect pgJDBC to reject it. |
+| Unsupported provider | Present valid-looking identity or TLS metadata under an unknown provider. Reject before connecting. |
+| Backend TLS enforcement | For a target that terminates TLS in PostgreSQL, reject false, missing or null backend metadata. |
+| Marker write rollback | Simulate zero or multiple rows, lock timeout, and post-update mismatch. Assert no commit and preserve unrelated data. |
+
+Use the authenticated Windows launcher from the repository root. Point it
+at the existing authenticated Neon CLI and the offline Maven-cached
+PostgreSQL JDBC JAR. The launcher checks the control-plane mapping before
+providing the verified tuple and private credentials to the subprocesses.
+The existing loopback fixture remains available for separately approved
+local work. The launcher accepts only the pinned Neon disposable target.
+
+```powershell
+./tools/auth-integration/Invoke-NeonAuthIntegration.ps1 -NeonCli $neonCli -PostgresDriver $postgresDriver -Mode Test
+```
+
+Use `RotateMarker` only with explicit authorization for a single rotation.
+It refuses an existing private marker file and reconnects to verify a
+successful commit. The completed rotation passed the ACL check and
+independent read-back. The file remains private and future runs use
+`Test`.
+
+The approved Neon run passed all mandatory isolation checks. The backend
+TLS diagnostic was false. The focused policy suite passed 10 tests. The
+complete PostgreSQL run on the disposable branch passed all 14 scenarios,
+with zero failures, errors or skips. Fresh V1–V6 and both upgrade paths
+passed, including the populated V5 preservation and constraint checks.
+The fixture cleaned its generated schemas and the launcher cleared the
+private process variables. The branch and private marker remain available.
+Final offline verification passed 231 Maven tests, including 97
+authentication tests, and all 20 importer checks.
 
 ## Phase 3 certificate approval
 

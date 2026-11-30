@@ -62,3 +62,21 @@ any separately approved audit records. The cleanup scheduler is future work.
 Future profile, resume and application records can reference the user UUID.
 Application history may reference job_posts after retention and deletion
 policies are defined.
+
+## V6 Google Sign-In attempts
+
+V6 adds `google_auth_attempts` with a keyed proof digest, indexed expiration,
+an optional keyed mailbox-code digest and a failed attempt count. Proof digests
+bind the nonce, the browser secret and either sign-in or the linking user UUID.
+Expired entries are removed when new attempts start. An atomic delete spends a
+nonce. A mailbox continuation is bound to the same proof plus the verified
+subject and email. Row locking serializes failed guesses and successful code
+consumption. Raw nonces, cookie secrets, ID tokens and OTPs are absent from the
+table.
+
+The V2 `user_identities` table retains its foreign key and unique indexes on
+provider/subject and user/provider. Account creation, identity insertion and
+session issuance share one transaction. A competing identity insertion rolls
+back an uncommitted candidate or pending-account conversion. Linking locks and
+validates the active candidate row before inserting the identity and preserves
+the existing UUID, role and password.

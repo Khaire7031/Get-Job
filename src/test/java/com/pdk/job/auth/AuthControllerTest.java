@@ -1,5 +1,9 @@
 package com.pdk.job.auth;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.pdk.job.auth.controller.AuthController;
 import com.pdk.job.auth.dto.RegistrationRequest;
 import com.pdk.job.auth.service.RegistrationService;
@@ -9,10 +13,12 @@ import com.pdk.job.controller.ApiExceptionHandler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -75,6 +81,32 @@ class AuthControllerTest {
                 .andExpect(status().isBadRequest()).andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.code").value(code));
         verifyNoInteractions(registration);
+    }
+
+    @Test
+    void mvcDebugLogsRedactRegistrationPasswordAndOtp() throws Exception {
+        var logger = (Logger) LoggerFactory.getLogger(
+                "org.springframework.web.servlet.mvc.method.annotation.RequestResponseBodyMethodProcessor");
+        var previous = logger.getLevel();
+        var capture = new ListAppender<ILoggingEvent>();
+        capture.start();
+        logger.addAppender(capture);
+        logger.setLevel(Level.DEBUG);
+        try {
+            mvc.perform(post("/api/auth/register").contentType("application/json").content(REQUEST))
+                    .andExpect(status().isAccepted());
+            mvc.perform(post("/api/auth/verify-email").contentType("application/json")
+                            .content("{\"email\":\"test@example.com\",\"otp\":\"037294\"}"))
+                    .andExpect(status().isBadRequest());
+            var messages = capture.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+            assertEquals(2, messages.stream().filter(message -> message.contains("AuthRequestBody[redacted]")).count());
+            assertFalse(messages.stream().anyMatch(message ->
+                    message.contains("Example-Password-2026") || message.contains("037294")));
+        } finally {
+            logger.setLevel(previous);
+            logger.detachAppender(capture);
+            capture.stop();
+        }
     }
 
     @Test

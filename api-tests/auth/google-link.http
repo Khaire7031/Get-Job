@@ -1,0 +1,35 @@
+@baseUrl = https://localhost:8443
+@accessToken = GET_JOB_NOW_ACCESS_TOKEN_PLACEHOLDER
+@credential = GOOGLE_GIS_ID_TOKEN_PLACEHOLDER
+@password = CURRENT_CANDIDATE_PASSWORD_PLACEHOLDER
+@mailboxCode = MAILBOX_OTP_PLACEHOLDER
+
+### Sign in with the existing candidate password before linking.
+# @name linkCsrf
+GET {{baseUrl}}/api/auth/csrf
+
+### Issue a fresh purpose- and account-bound nonce.
+# @name linkAttempt
+POST {{baseUrl}}/api/auth/google/link/attempt
+Authorization: Bearer {{accessToken}}
+Origin: {{baseUrl}}
+X-CSRF-TOKEN: {{linkCsrf.response.body.$.token}}
+
+### Initialize GIS from linkAttempt.response.body.$.nonce in the same browser.
+### A successful link returns 204 and the current session continues.
+POST {{baseUrl}}/api/auth/google/link
+Authorization: Bearer {{accessToken}}
+Origin: {{baseUrl}}
+X-CSRF-TOKEN: {{linkCsrf.response.body.$.token}}
+Content-Type: application/json
+
+{"credential":"{{credential}}","password":"{{password}}"}
+
+### Only after 202 mailbox_verification_required.
+POST {{baseUrl}}/api/auth/google/link
+Authorization: Bearer {{accessToken}}
+Origin: {{baseUrl}}
+X-CSRF-TOKEN: {{linkCsrf.response.body.$.token}}
+Content-Type: application/json
+
+{"credential":"{{credential}}","password":"{{password}}","code":"{{mailboxCode}}"}

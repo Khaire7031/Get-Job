@@ -63,17 +63,19 @@ public class RefreshSessions {
                 SELECT id, full_name, email, role FROM users WHERE id = :id AND password_hash = :hash
                     AND status = 'ACTIVE' AND email_verified_at IS NOT NULL FOR SHARE
                 """).param("id", credentials.id()).param("hash", hash).query(RefreshSessions::user).optional();
-        return user.map(account -> {
-            UUID session = UUID.randomUUID();
-            OffsetDateTime now = now();
-            OffsetDateTime deadline = now.plus(absoluteTtl);
-            db.sql("""
-                    INSERT INTO refresh_sessions (id, user_id, created_at, last_activity_at, absolute_expires_at)
-                    VALUES (:id, :user, :now, :now, :deadline)
-                    """).param("id", session).param("user", account.id()).param("now", now)
-                    .param("deadline", deadline).update();
-            return mint(account, session, now, deadline).grant();
-        });
+        return user.map(this::start);
+    }
+
+    Grant start(AuthenticatedUser account) {
+        UUID session = UUID.randomUUID();
+        OffsetDateTime now = now();
+        OffsetDateTime deadline = now.plus(absoluteTtl);
+        db.sql("""
+                INSERT INTO refresh_sessions (id, user_id, created_at, last_activity_at, absolute_expires_at)
+                VALUES (:id, :user, :now, :now, :deadline)
+                """).param("id", session).param("user", account.id()).param("now", now)
+                .param("deadline", deadline).update();
+        return mint(account, session, now, deadline).grant();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
