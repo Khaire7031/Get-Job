@@ -1,0 +1,16 @@
+@baseUrl = https://localhost:8443
+
+### Fetch CSRF using the same cookie jar as login
+# @name logoutCsrf
+GET {{baseUrl}}/api/auth/csrf
+
+### Revoke the current family and clear the refresh cookie (204)
+POST {{baseUrl}}/api/auth/logout
+X-CSRF-TOKEN: {{logoutCsrf.response.body.$.token}}
+
+### Re-bootstrap before testing idempotence
+# @name repeatLogoutCsrf
+GET {{baseUrl}}/api/auth/csrf
+
+POST {{baseUrl}}/api/auth/logout
+X-CSRF-TOKEN: {{repeatLogoutCsrf.response.body.$.token}}

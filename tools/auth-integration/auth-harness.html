@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local authentication acceptance</title>
+</head>
+<body>
+  <main>
+    <h1>Local authentication acceptance</h1>
+    <form autocomplete="off">
+      <p><label>Full name <input id="name" maxlength="120" value="Fictional Candidate"></label></p>
+      <p><label>Email <input id="email" type="email" required></label></p>
+      <p><label>Password <input id="password" type="password" autocomplete="off"></label></p>
+      <p><label>Verification code <input id="otp" inputmode="numeric" maxlength="6" autocomplete="off"></label></p>
+      <p>
+        <button type="button" data-action="register">Register</button>
+        <button type="button" data-action="verify-email">Verify email</button>
+        <button type="button" data-action="resend-otp">Resend code</button>
+        <button type="button" data-action="login">Log in</button>
+        <button type="button" data-action="me">Current user</button>
+        <button type="button" data-action="refresh">Refresh</button>
+        <button type="button" data-action="logout">Log out</button>
+      </p>
+    </form>
+    <pre id="status" role="status" aria-live="polite"></pre>
+  </main>
+  <script>
+    const field = (id) => document.getElementById(id);
+    const buttons = [...document.querySelectorAll('button[data-action]')];
+    let accessToken;
+
+    function post(path, body, csrf) {
+      const headers = {};
+      if (body) headers['Content-Type'] = 'application/json';
+      if (csrf) headers[csrf.headerName] = csrf.token;
+      return fetch('/api/auth/' + path, {
+        method: 'POST', headers, body: body ? JSON.stringify(body) : undefined
+      });
+    }
+
+    function currentUser() {
+      return fetch('/api/auth/me', {
+        headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}
+      });
+    }
+
+    async function handle(action) {
+      const email = field('email').value;
+      const status = field('status');
+      status.textContent = 'Working…';
+      buttons.forEach((button) => { button.disabled = true; });
+      try {
+        let reply;
+        if (action === 'register') {
+          reply = await post(action, { fullName: field('name').value, email, password: field('password').value });
+        } else if (action === 'verify-email') {
+          reply = await post(action, { email, otp: field('otp').value });
+        } else if (action === 'resend-otp') {
+          reply = await post(action, { email });
+        } else if (action === 'me') {
+          reply = await currentUser();
+        } else {
+          const bootstrap = await fetch('/api/auth/csrf');
+          if (!bootstrap.ok) {
+            status.textContent = 'CSRF bootstrap · HTTP ' + bootstrap.status;
+            return;
+          }
+          const csrf = await bootstrap.json();
+          reply = await post(action, action === 'login' ? { email, password: field('password').value } : null, csrf);
+        }
+
+        const data = reply.status === 204 ? {} : await reply.json();
+        status.textContent = 'HTTP ' + reply.status + (data.code ? ' · ' + data.code : '');
+        if (reply.ok && (action === 'login' || action === 'refresh')) accessToken = data.accessToken;
+        if (action === 'refresh' && reply.status === 401) accessToken = undefined;
+        if (reply.ok && action === 'logout') {
+          try {
+            if (accessToken) status.textContent += '\nPrevious access token · HTTP ' + (await currentUser()).status;
+          } finally {
+            accessToken = undefined;
+          }
+        }
+      } catch {
+        status.textContent = 'Request failed or returned an unexpected response.';
+      } finally {
+        field('password').value = '';
+        field('otp').value = '';
+        buttons.forEach((button) => { button.disabled = false; });
+      }
+    }
+
+    document.querySelector('form').addEventListener('submit', (event) => event.preventDefault());
+    buttons.forEach((button) => button.addEventListener('click', () => handle(button.dataset.action)));
+  </script>
+</body>
+</html>

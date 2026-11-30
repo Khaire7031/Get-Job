@@ -1,0 +1,74 @@
+@baseUrl = https://localhost:8443
+
+### Invalid email (400 invalid_email)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{"fullName":"Example Candidate","email":"bad","password":"Fictional-Password-2026"}
+
+### Missing name (400 invalid_registration_input)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{"email":"auth.fixture@example.com","password":"Fictional-Password-2026"}
+
+### Missing password (400 invalid_password)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{"fullName":"Example Candidate","email":"auth.fixture@example.com"}
+
+### Weak password (400 invalid_password)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{"fullName":"Example Candidate","email":"auth.fixture@example.com","password":"short"}
+
+### Admin role injection (400 unsupported_registration_field)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{"fullName":"Example Candidate","email":"auth.fixture@example.com","password":"Fictional-Password-2026","role":"ADMIN"}
+
+### Repeat after register.http (identical 202, no change to the first account)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{"fullName":"Different Candidate","email":"AUTH.FIXTURE+REGISTER@EXAMPLE.COM","password":"Different-Password-2026"}
+
+
+### Incorrect code (400 invalid_verification). Use the cookie from the controlled registration.
+POST {{baseUrl}}/api/auth/verify-email
+Content-Type: application/json
+
+{"email":"auth.fixture+register@example.com","otp":"999999"}
+
+### Invalid format (400 invalid_otp_format)
+POST {{baseUrl}}/api/auth/verify-email
+Content-Type: application/json
+
+{"email":"auth.fixture+register@example.com","otp":"12345"}
+
+### Expired proof (400 invalid_verification). Use the controlled code and cookie after OTP expiry.
+POST {{baseUrl}}/api/auth/verify-email
+Content-Type: application/json
+
+{"email":"auth.fixture+register@example.com","otp":"000042"}
+
+
+### Invalid bearer (401 authentication_required)
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer fictional.invalid.jwt
+
+### Missing CSRF header (403 csrf_invalid)
+POST {{baseUrl}}/api/auth/refresh
+
+### Bootstrap CSRF before testing invalid credentials
+# @name invalidLoginCsrf
+GET {{baseUrl}}/api/auth/csrf
+
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{invalidLoginCsrf.response.body.$.token}}
+
+{"email":"unknown@example.com","password":"Fictional-Invalid-Password"}

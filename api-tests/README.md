@@ -42,3 +42,38 @@ allow up to five entries of 150 characters each. Array entries must be nonblank
 strings. The negative fixture includes an invalid professional-information
 request that fails before the email service. Keep any locally customized
 recipient or candidate address out of shared fixtures.
+
+## Candidate registration
+
+Use a controlled development instance with disposable PostgreSQL, an isolated
+HMAC key, same-origin HTTPS, and mocked delivery. Keep live Gmail off. The
+fixtures use a sample HTTPS base URL. Point all four to the same origin and
+retain the Secure cookie in the client's cookie jar across requests.
+Run registration, then submit the fictional email and the controlled OTP in
+the same client. No password or challenge reference is submitted again.
+Success returns 204 and clears the registration cookie.
+
+Resend requires the original browser cookie and produces a generic 202 even
+during cooldown. Use the latest OTP. To exercise recovery, use a separate
+cookie jar and submit a new registration after cooldown, then verify with
+the newly delivered OTP in that jar. The previous cookie is invalid for that
+address. Complete one registration at a time in each browser. Reusing an OTP, omitting the
+cookie, or using another browser produces generic invalid verification.
+Use only fictional data. Do not paste cookies or OTPs into source control.
+
+## JWT session fixtures
+
+Use the same local TLS origin and cookie jar as the registration fixtures.
+Activate a fictional candidate first. In `auth/login.http` run the CSRF
+bootstrap before the named login request, then use the captured access token
+in the bearer header. The refresh and CSRF cookies stay in the client's jar.
+Use `auth/refresh.http` to rotate the refresh cookie once and capture the new
+access token. Do not send a bearer header to refresh or logout.
+
+Run `auth/logout.http` and verify that the access token formerly associated
+with that family receives `401` in `auth/me.http`. For controlled replay
+verification, keep the earlier refresh cookie only in an isolated test client,
+rotate once and then present the earlier cookie with valid CSRF. Expect `401`,
+then verify the replacement cookie and bearer token both fail. Re-bootstrap
+CSRF after logout before testing a repeated logout. Use fictional inputs only
+and avoid saving live tokens in fixture source.

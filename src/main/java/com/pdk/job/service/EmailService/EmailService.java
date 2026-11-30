@@ -5,11 +5,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
-import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport;
-import com.google.api.client.json.gson.GsonFactory;
 import com.google.api.services.gmail.Gmail;
-import com.google.auth.http.HttpCredentialsAdapter;
-import com.google.auth.oauth2.UserCredentials;
 import com.pdk.job.controller.ApiFailure;
 import com.pdk.job.dto.EmailRequestDTO;
 import com.pdk.job.service.JobPostService.JobPostService;
@@ -37,7 +33,7 @@ public class EmailService {
             @Value("${email.sender}") String sender, @Value("${email.support}") String support,
             ResumeValidator resumes, EmailTemplate template) {
         this(jobs, clientId, clientSecret, refreshToken, sender, support, resumes, template,
-                EmailService::createGmailClient);
+                new AuthorizedGmailClient()::create);
     }
 
     EmailService(JobPostService jobs, String clientId, String clientSecret, String refreshToken,
@@ -117,17 +113,4 @@ public class EmailService {
         return new ApiFailure(503, "email_unavailable", "Email service is unavailable.");
     }
 
-    private static Gmail createGmailClient(String clientId, String clientSecret, String refreshToken)
-            throws Exception {
-        UserCredentials credentials = UserCredentials.newBuilder()
-                .setClientId(clientId).setClientSecret(clientSecret).setRefreshToken(refreshToken).build();
-        credentials.refreshIfExpired();
-        return new Gmail.Builder(GoogleNetHttpTransport.newTrustedTransport(), GsonFactory.getDefaultInstance(),
-                request -> {
-                    new HttpCredentialsAdapter(credentials).initialize(request);
-                    request.setNumberOfRetries(0);
-                })
-                .setApplicationName("Get Job Now")
-                .build();
-    }
 }

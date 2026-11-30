@@ -1,0 +1,17 @@
+@baseUrl = https://localhost:8443
+
+### Bootstrap in the same TLS origin and cookie jar
+# @name loginCsrf
+GET {{baseUrl}}/api/auth/csrf
+
+### Log in as a fictional candidate activated in the disposable database
+# @name candidateLogin
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{loginCsrf.response.body.$.token}}
+
+{"email":"auth.fixture+register@example.com","password":"Fictional-Password-2026"}
+
+### Use the captured short-lived access token. Refresh cookie stays in the cookie jar.
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer {{candidateLogin.response.body.$.accessToken}}

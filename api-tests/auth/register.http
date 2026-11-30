@@ -1,0 +1,11 @@
+@baseUrl = https://localhost:8443
+
+### Create a fictional pending candidate (202). Use controlled development and mock delivery.
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "fullName": "Example Candidate",
+  "email": "auth.fixture+register@example.com",
+  "password": "Fictional-Password-2026"
+}

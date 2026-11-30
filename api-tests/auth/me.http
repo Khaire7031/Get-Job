@@ -1,0 +1,9 @@
+@baseUrl = https://localhost:8443
+@accessToken = fictional-access-token
+
+### Supply an ephemeral access token locally from login or refresh. Never commit it.
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer {{accessToken}}
+
+### Missing access token (401)
+GET {{baseUrl}}/api/auth/me

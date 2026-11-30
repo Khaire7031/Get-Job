@@ -1,0 +1,14 @@
+@baseUrl = https://localhost:8443
+@otp = 000042
+
+### Verify (204). Use the same client's secure cookie jar as register.http and a controlled OTP.
+POST {{baseUrl}}/api/auth/verify-email
+Content-Type: application/json
+
+{"email":"auth.fixture+register@example.com","otp":"{{otp}}"}
+
+### Repeat after successful verification (400 invalid_verification)
+POST {{baseUrl}}/api/auth/verify-email
+Content-Type: application/json
+
+{"email":"auth.fixture+register@example.com","otp":"{{otp}}"}

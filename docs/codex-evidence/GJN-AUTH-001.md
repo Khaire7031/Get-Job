@@ -1,0 +1,66 @@
+# GJN-AUTH-001 — Authentication design evidence
+
+Reviewed repository HEAD `b409e3f` on 28 November 2026. Scope was source inspection and design. See [architecture, API contracts and threat assessment](../03-design/authentication-architecture.md) and [database design](../03-design/authentication-database-design.md).
+
+## Repository assessment
+
+| Area | Observed evidence |
+| --- | --- |
+| Build and layout | `pom.xml` declares Java 17, Spring Boot parent 4.2.0, Web MVC, Validation, JPA, PostgreSQL, Flyway, Gmail/Google OAuth libraries, Jakarta Mail, PDFBox, MVC/validation test starters and JaCoCo. No Spring Security starter, token library or security test dependency is declared. Java packages under `com.pdk.job` include `config`, `controller`, `dto`, `entity`, `repository`, and `service` with job and email subpackages. No `AGENTS.md` was found in the workspace or checked parent directories. |
+| Authentication and routes | The controller mappings are `GET /health`, `GET /api/job-posts`, `GET /api/job-posts/{id}`, `POST /api/job-posts`, and `POST /email/send`. No application security chain, role checks, user persistence, login or token endpoints were found. Deployment-layer exposure was outside scope. Google OAuth authenticates the outbound Gmail integration for the platform sender. |
+| Job data and validation | `JobPostRequestDTO` validates required title/company and contact inputs. `JobPostService` maps explicit fields, sets status/time, handles duplicate URL and relies on `JobPostRepository` with `JpaRepository<JobPost, UUID>`. The V1 migration enforces the unique URL. Read methods use `findAll` and `findById` and return entities directly, so recruiter email, application email, identity fields and raw text can be returned. There is no application-layer publication filter. No HTTP update, delete or bulk-import route was found. |
+| Email validation and side effects | `EmailController` accepts exactly one `application` JSON part and one `resume` PDF part. `EmailRequestDTO` applies Bean Validation to job UUID, name, mailbox, phone, professional fields and affirmative consent. `EmailService` validates mailbox, profile URLs and job details, and `ResumeValidator` bounds and parses PDFs. Application config sets 5 MiB file and 6 MiB request limits. The service uses the stored job HR mailbox as To, the submitted candidate mailbox as CC when distinct, and candidate/platform Reply-To. It uses the configured platform Gmail identity, disables upstream retries and sanitizes provider failures. |
+| Errors | `ApiExceptionHandler` maps `ApiFailure` to Spring `ProblemDetail` with a stable `code`. Validation adds deduplicated field/message entries. It handles malformed requests, size and media failures and returns generic unexpected-error details. Job creation uses `201` and `409 duplicate_job`. Job lookup uses `404 job_not_found`. Email success uses plain-text `200`. |
+| Configuration and schema | `application.properties` defaults to development and Hibernate `ddl-auto=validate`. Development imports an optional local environment file and enables Flyway. Production disables startup Flyway. `ProductionDatabaseEnvironment` rejects mixed profiles and validates system-environment PostgreSQL settings and verified TLS. Reviewed tracked `.env.example` as configuration documentation. Relevant names include `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`. No configuration values are reproduced. The schema assessment uses only `V1__initial_schema.sql`. |
+| Automated regression tests | Controller tests cover health, job validation/read behavior, email multipart and upload limits. Service tests cover job mapping/conflicts and email delivery with mocked Gmail, including MIME, attachment, addressing, validation and upstream error handling. PDF, candidate introduction and HTML rendering tests cover email internals. Production environment tests exercise profile isolation and secure datasource validation. JaCoCo is configured for reporting at Maven verify. |
+| REST Client fixtures | `api-tests` includes health, list/detail, create, job negative cases, complete/minimal multipart sends, and media, consent, malformed request and PDF negative cases. Email send can invoke real transport on a configured instance. Fixture documentation calls for synthetic data and mock delivery by default. The job duplicate test can insert when its seed URL is absent. |
+
+Job creation can pollute listings and plant a misleading admin-looking job with an attacker-controlled recruiter address. The send endpoint can then be used to submit candidate PDFs outside their intended destination. Even with legitimate jobs, unauthenticated send risks quota exhaustion, sender reputation damage, impersonation through submitted candidate contact details and reply/attachment privacy exposure. The existing validation controls request shape and content. Authorization must control who writes job data and whose verified identity is used to send. Integrate access policy in the security filter chain, identity and ownership in services, and output minimization at the job DTO boundary.
+
+The highest-impact compatibility changes are the new credentials and CSRF header on existing writes, public job DTO field removals and publication filtering, and the verified-mailbox check in multipart requests. Retain the existing successful email and job contracts where described in the architecture and keep internal email lookup independent from the public projection.
+
+## Test strategy
+
+These are implementation acceptance tests. The existing suites and coverage remain regression gates.
+
+| Layer | Planned coverage |
+| --- | --- |
+| Unit | Normalize and reject invalid emails. Test valid and weak passwords, Unicode and byte boundaries, encoded hashes, salt variation, password matching and rehash policy. Test absent/wrong-password and ineligible accounts with generic errors and comparable hash path. Test exact session expiry boundaries with a controllable clock, malformed and unknown credentials, role mapping, CSRF-independent business rules, identity derivation and quotas. Test verification digest handling and non-reuse, plus admin MFA acceptance, failure and replay. |
+| MVC / filter chain | Exercise register and verify success, duplicate registration's identical response, invalid email and weak password, valid and invalid login, cookie attributes and no-store, refresh cookie replacement, missing/invalid/expired/replayed credentials, idempotent logout, and `/me`. Cover each existing route as guest, candidate and admin. Assert `401` versus `403`, matching ProblemDetail fields, CSRF rejection and refresh after login/logout, restricted CORS/preflight, unknown role/owner field injection, and denial before upload parsing or mocked send. Preserve public health, valid job detail/list shapes, 404/malformed UUID behavior, and inspect both public job payloads for removed sensitive content. |
+| Disposable PostgreSQL | Apply migrations over fresh and populated V1 data and verify job records survive. Check UUID keys, constraints and indexes, case-normalized duplicate and concurrent activation, hash-only persistence, verification expiry and reuse, atomic rotation, rollback before commit, replay-triggered revocation surviving error handling, concurrent refresh and logout versus rotation, disabled/changed accounts, family cleanup, and isolation across devices. Check rate-limit and idempotency atomicity where PostgreSQL backs them. Run with isolated local credentials and no provider access. |
+| Existing email regressions and REST smoke | Preserve validation, real servlet upload-size coverage, PDF parser, MIME addressing and template assertions, consent, status codes and safe upstream errors. Add candidate-authenticated happy path, mailbox mismatch, nonpublic job, quota/idempotency failures and exact no-Gmail assertions for denied requests. Update REST fixtures for CSRF/cookies using disposable jobs, synthetic attachments and mock email only. Run existing JUnit/Mockito and compare JaCoCo before/after implementation. |
+| Browser and operational | Verify same-origin login, refresh, logout, multiple tabs, expiry and rejected cross-origin requests. Benchmark Argon2 capacity and session lookup latency. Verify secrets and PII are absent in representative app/proxy logs and audit payloads. |
+
+## Implementation roadmap
+
+Effort estimates are engineering days excluding owner review, infrastructure provisioning and deployment. Paths and classes are illustrative and subject to repository conventions.
+
+| Milestone | Scope and expected files | Dependencies and DB | Tests and security acceptance | Estimate |
+| --- | --- | --- | --- | --- |
+| GJN-AUTH-002 — User persistence and registration | Add `entity/UserAccount`, `entity/RegistrationChallenge`, repositories, DTOs and a registration service/controller with a verification transport interface. | Owner approval of canonicalization, privacy and verification flow. Spring Security password crypto and Argon2 support. Add V2. Keep public deployment gated until security and verification delivery controls are ready. | Unit, MVC and PostgreSQL activation/duplicate/concurrency tests. Store only encoded password and proof digest. Fixed candidate role, generic registration response and bounded delivery. | 3–5 |
+| GJN-AUTH-003 — Login, authentication tokens and Spring Security | Add `config/SecurityConfig`, `security` principal, auth filter and problem handlers, `entity/AuthSession` and repository, session service and login/refresh/logout/me/CSRF routes. | V2, Spring Security and test support. Add V3. Shared rate limits and HTTPS browser test setup. | Verify cookie and CSRF lifecycle, invalid/expired credentials, rollback/replay behavior, logout and revocation. Gate production admin authentication on MFA. Keep affected writes off until authorization rollout. | 4–6 |
+| GJN-AUTH-004 — Role-based authorization and existing API protection | Add public/admin job DTOs, published job query and eligible delivery lookup. Update job and email controller/service boundaries and REST examples. Introduce quotas, idempotency and audit around delivery. | GJN-AUTH-003 and approved publication/identity/privacy policy. No change to V1 jobs required for the access rules. Use a later additive migration if the chosen quota/idempotency store is PostgreSQL. | Authorization matrix, privacy projection, ownership and spoofing tests plus unchanged email regressions. Candidate-only eligible delivery and admin-only creates. Keep delivery gated until abuse controls pass. | 4–7 |
+| GJN-AUTH-005 — Admin provisioning and MFA | Add audited operator enrollment and recovery workflow, credential verification and production admin readiness check. | GJN-AUTH-003. Approved MFA design and key provider. Add a later migration if local encrypted MFA credentials are needed. Can proceed alongside GJN-AUTH-004 after prerequisites. | No public promotion or admin session without MFA. Test factor replay, recovery, revoked sessions and audited provisioning. Required before exposing production admin writes. | 3–5 |
+| GJN-AUTH-006 — Launch verification | Browser end-to-end tests, authenticated REST workflows, deployment and monitoring runbook, limits/load and privacy verification. | GJN-AUTH-004/005, approved verification delivery, proxy and release configuration. No planned schema change. | Release gates validated in staging with fictional records and mock delivery. Confirm protection is enabled before opening affected routes. | 2–4 |
+
+Future profile, stored resume, history and admin job management features should be separately scoped. The roadmap delivers auth foundations and protection of existing APIs.
+
+## Owner decisions before implementation
+
+- Confirm the opaque browser-session approach, same-origin deployment, explicit refresh behavior and proposed lifetimes.
+- Approve mailbox canonicalization, email verification at registration, separate verification transport and password/recovery policy. Decide whether candidate self-service password recovery is a launch requirement.
+- Choose the admin MFA provider, first-admin provisioning and break-glass procedure.
+- Approve the public field allowlist and publication rule for legacy jobs, including a client transition for removed contacts.
+- Approve email identity transition, candidate name handling, quota and idempotency limits, privacy/retention for replies and attachments, and release gates for platform email.
+- Approve the additive migration sequence and a later, separately authorized production execution plan.
+
+## Verification record
+
+Evidence comes from source, configuration, SQL, fixtures, test inspection and Git working-tree checks. Runtime tests, database inspection, migration execution, Gmail and OAuth requests were outside this design phase. This record contains no implementation results or runtime verification claims.
+
+## Later decision
+
+The owner selected JWT and six-digit email OTP verification in GJN-AUTH-002.
+This record preserves the original assessment, recommendation and roadmap at the
+time of review. See the current [authentication architecture](../03-design/authentication-architecture.md)
+and [GJN-AUTH-002 implementation evidence](GJN-AUTH-002.md) for the superseding decisions.

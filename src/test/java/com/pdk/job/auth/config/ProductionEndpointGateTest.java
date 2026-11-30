@@ -1,0 +1,46 @@
+package com.pdk.job.auth.config;
+
+import com.pdk.job.controller.BaseController;
+import jakarta.servlet.Filter;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringJUnitWebConfig(ProductionEndpointGateTest.Web.class)
+@ActiveProfiles("production")
+@TestPropertySource(properties = {"gjn.auth.registration-enabled=true", "gjn.auth.jwt-enabled=true",
+        "gjn.auth.legacy-development-endpoints-enabled=true"})
+class ProductionEndpointGateTest {
+    @Autowired private WebApplicationContext context;
+
+    @Test
+    void healthIsPublicAndDevelopmentFlagsDoNotEnableAnyProductionEndpoints() throws Exception {
+        var mvc = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+        mvc.perform(get("/health")).andExpect(status().isOk());
+        for (String path : new String[]{"/api/job-posts", "/api/job-posts/sample", "/api/auth/me", "/api/auth/csrf", "/unknown"}) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("authentication_required"));
+        }
+        for (String path : new String[]{"/api/job-posts", "/email/send", "/api/auth/login", "/api/auth/register",
+                "/api/auth/resend-otp", "/api/auth/verify-email", "/api/auth/refresh", "/api/auth/logout"}) {
+            mvc.perform(post(path)).andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableWebMvc
+    @Import({ApiSecurityConfig.class, BaseController.class})
+    static class Web {
+    }
+}

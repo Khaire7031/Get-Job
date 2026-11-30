@@ -247,3 +247,53 @@ links to the support contact. The footer uses the supplied logo and social
 icons. Open the [full preview](docs/previews/application-email-preview.html)
 or the [minimal preview](docs/previews/application-email-minimal-preview.html)
 to review both paths.
+
+## Candidate registration (controlled development only)
+
+GJN-AUTH-003 adds email verification, resend and account activation to the
+opt-in `/api/auth` endpoints. Use disposable local PostgreSQL with V2 through V4.
+Set `GJN_AUTH_REGISTRATION_ENABLED=true` and provide a private standard Base64
+HMAC key generated from at least 32 cryptographically random bytes.
+Keep `GJN_AUTH_OTP_DELIVERY_ENABLED=false` for offline testing. Live Gmail
+delivery needs separate approval. The application email flow is separate.
+
+Register with name, email and password, then enter the six-digit code in the
+same browser. Use same-origin HTTPS so the browser can carry the Secure,
+HttpOnly registration cookie automatically. The email reference is for support
+and is not a form field. Verification preserves the registration password,
+consumes the code and activates the account without issuing a JWT or session.
+
+The browser proof expires after 30 minutes. The OTP defaults to five minutes
+with five attempts. Use resend in the same browser after the 60-second cooldown.
+If you lost the cookie or received a code for an unsolicited signup, submit
+your own registration after the cooldown. A replacement respects the same
+five-per-hour delivery limit. Every registration and resend returns a generic
+202 on normal processing, even if delivery was suppressed or failed.
+
+See the [auth architecture](docs/03-design/authentication-architecture.md),
+[REST fixtures](api-tests/README.md) and the
+[offline transactional email preview](docs/previews/verification-email-preview.html).
+Production startup Flyway safeguards are unchanged.
+
+## JWT login and refresh (controlled development only)
+
+Apply V5 to disposable PostgreSQL. Enable `GJN_AUTH_JWT_ENABLED=true` as well
+as registration. Set `GJN_AUTH_JWT_SIGNING_KEY` to at least 32 independently
+generated random bytes encoded as standard Base64. Keep this key separate
+from the OTP key. Keep live OTP delivery off. Serve the API and browser
+client on the same trusted HTTPS origin, such as a local reverse proxy with
+a locally trusted certificate. Keep Secure cookies enabled.
+
+Bootstrap with `GET /api/auth/csrf` before login, refresh or logout and send
+the returned token in `X-CSRF-TOKEN`. Fetch a new one after login or logout.
+Keep the 15-minute bearer token in frontend memory. The browser stores the
+rotating refresh cookie. Only successful refresh renews the 24-hour idle
+window, within a seven-day absolute limit. A replay revokes the whole family.
+`GET /api/auth/me` reads current account and session state.
+See the [JWT design](docs/03-design/authentication-architecture.md) and
+[REST fixtures](api-tests/README.md).
+
+Production exposes health only at this milestone. Legacy job and application
+email routes require an explicit development opt-in via
+`GJN_AUTH_LEGACY_DEVELOPMENT_ENDPOINTS_ENABLED=true` and are intended for
+controlled fixtures with mocked email.

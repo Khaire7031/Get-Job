@@ -1,0 +1,14 @@
+@baseUrl = https://localhost:8443
+
+### After login, fetch a new CSRF token with the existing refresh cookie still in the jar
+# @name refreshCsrf
+GET {{baseUrl}}/api/auth/csrf
+
+### Rotate the refresh cookie and capture a new access token
+# @name rotated
+POST {{baseUrl}}/api/auth/refresh
+X-CSRF-TOKEN: {{refreshCsrf.response.body.$.token}}
+
+### Check the refreshed access token
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer {{rotated.response.body.$.accessToken}}

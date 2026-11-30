@@ -1,0 +1,19 @@
+@baseUrl = https://localhost:8443
+
+### Request replacement after the minimum 60-second cooldown (generic 202)
+POST {{baseUrl}}/api/auth/resend-otp
+Content-Type: application/json
+
+{"email":"auth.fixture+register@example.com"}
+
+### Repeat immediately (same 202, suppressed by cooldown)
+POST {{baseUrl}}/api/auth/resend-otp
+Content-Type: application/json
+
+{"email":"auth.fixture+register@example.com"}
+
+### Repeat with a controlled lower IP threshold already reached (429 and Retry-After)
+POST {{baseUrl}}/api/auth/resend-otp
+Content-Type: application/json
+
+{"email":"auth.fixture+register@example.com"}

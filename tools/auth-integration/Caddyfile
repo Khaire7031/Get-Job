@@ -1,0 +1,23 @@
+{
+    admin off
+    skip_install_trust
+    storage file_system {$GJN_IT_CADDY_STORAGE}
+    auto_https disable_redirects
+}
+
+https://localhost:8443 {
+    bind 127.0.0.1
+    tls internal
+
+    handle /__auth-test {
+        root * tools/auth-integration
+        rewrite * /auth-harness.html
+        header Cache-Control no-store
+        header Content-Security-Policy "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+        file_server
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:8080
+    }
+}
