@@ -15,6 +15,7 @@ import org.springframework.boot.tomcat.autoconfigure.servlet.TomcatServletWebSer
 import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
 import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -35,7 +36,19 @@ class EmailUploadLimitTest {
     @Import({EmailController.class, ApiExceptionHandler.class})
     @ImportAutoConfiguration({TomcatServletWebServerAutoConfiguration.class, DispatcherServletAutoConfiguration.class,
             WebMvcAutoConfiguration.class, MultipartAutoConfiguration.class})
-    static class WebOnly {}
+    static class WebOnly {
+        @Bean
+        org.springframework.boot.web.servlet.FilterRegistrationBean<jakarta.servlet.Filter> fixturePrincipal() {
+            return new org.springframework.boot.web.servlet.FilterRegistrationBean<>((request, response, chain) ->
+                    chain.doFilter(new jakarta.servlet.http.HttpServletRequestWrapper(
+                            (jakarta.servlet.http.HttpServletRequest) request) {
+                        @Override
+                        public java.security.Principal getUserPrincipal() {
+                            return EmailControllerTest.candidatePrincipal();
+                        }
+                    }, response));
+        }
+    }
 
     @Test
     void rejectsFileOverFiveMebibytes() throws Exception {

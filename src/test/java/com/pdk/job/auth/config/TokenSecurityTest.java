@@ -15,6 +15,11 @@ import com.pdk.job.auth.service.AuthRateLimiter;
 import com.pdk.job.auth.service.JwtTokens;
 import com.pdk.job.auth.service.RefreshSessions;
 import com.pdk.job.controller.ApiExceptionHandler;
+import com.pdk.job.controller.JobPostController;
+import com.pdk.job.controller.EmailController;
+import com.pdk.job.entity.JobPost;
+import com.pdk.job.service.JobPostService.JobPostService;
+import com.pdk.job.service.EmailService.EmailService;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,15 +55,121 @@ class TokenSecurityTest {
     @Autowired private RefreshSessions sessions;
     @Autowired private AuthRateLimiter limits;
     @Autowired private JwtTokens jwt;
+    @Autowired private JobPostService jobs;
+    @Autowired private EmailService email;
     private MockMvc mvc;
 
     @BeforeEach
     void setup() {
-        reset(sessions, limits);
+        reset(sessions, limits, jobs, email);
         when(limits.allowIp(anyString())).thenReturn(true);
         when(limits.allowEmail(any(), anyString())).thenReturn(true);
         mvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+    }
+
+    @Test
+    void publicJobsAreAnonymousAndAdminRecordsPreservePrivateFields() throws Exception {
+        var job = new JobPost();
+        job.setId(UUID.randomUUID());
+        job.setStatus("ACTIVE");
+        job.setJobTitle("Engineer");
+        job.setHrEmail("recruiter@example.com");
+        job.setAdditionalContacts("private");
+        job.setOriginalPostText("raw private text");
+        job.setJobDescription("Contact recruiter@example.com or +1 555 123 4567");
+        when(jobs.getAllJobPosts()).thenReturn(List.of(job));
+        when(jobs.getJobPostById(job.getId())).thenReturn(job);
+        mvc.perform(get("/api/job-posts")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].jobTitle").value("Engineer"))
+                .andExpect(jsonPath("$[0].hrEmail").doesNotExist())
+                .andExpect(jsonPath("$[0].additionalContacts").doesNotExist());
+        mvc.perform(get("/api/job-posts/{id}", job.getId())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.originalPostText").doesNotExist())
+                .andExpect(jsonPath("$.jobDescription").doesNotExist());
+        String admin = credential("ADMIN");
+        mvc.perform(get("/api/admin/job-posts").header("Authorization", admin)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store")).andExpect(jsonPath("$[0].hrEmail").value("recruiter@example.com"));
+        mvc.perform(get("/api/admin/job-posts/{id}", job.getId()).header("Authorization", admin)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store")).andExpect(jsonPath("$.additionalContacts").value("private"));
+        job.setStatus("CLOSED");
+        mvc.perform(get("/api/job-posts")).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/job-posts/{id}", job.getId())).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void enforcesBearerAndCurrentRolesBeforeCallingEndpoints() throws Exception {
+        String candidate = credential("CANDIDATE");
+        String admin = credential("ADMIN");
+        String detail = "/api/admin/job-posts/" + UUID.randomUUID();
+        mvc.perform(get("/api/admin/job-posts")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/admin/job-posts").header("Authorization", "Bearer invalid")).andExpect(status().isUnauthorized());
+        mvc.perform(get(detail).header("Authorization", candidate)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("forbidden"));
+        mvc.perform(get("/api/admin/job-posts").header("Authorization", candidate)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/job-posts")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/job-posts").header("Authorization", candidate)).andExpect(status().isForbidden());
+        mvc.perform(post("/email/send")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/email/send").header("Authorization", admin)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/admin/promote-admin").header("Authorization", admin)).andExpect(status().isUnauthorized());
+        verifyNoInteractions(jobs, email);
+        when(jobs.createJobPost(any())).thenReturn(new JobPost());
+        mvc.perform(post("/api/job-posts").header("Authorization", admin).contentType("application/json")
+                .content("{\"jobTitle\":\"Engineer\",\"companyName\":\"Example Labs\"}")).andExpect(status().isCreated());
+    }
+
+    @Test
+    void candidateApplicationUsesServerIdentityAndRevokedSessionCannotAccessAdmin() throws Exception {
+        String candidate = credential("CANDIDATE");
+        var application = new org.springframework.mock.web.MockPart("application",
+                """
+                {"jobId":"00000000-0000-4000-8000-000000000001","candidateName":"Other Name",
+                 "candidateEmail":"candidate@example.com","phone":"+919000000000","replySharingConsent":true}
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        application.getHeaders().setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+        when(email.sendApplicationEmail(any(), any())).thenReturn("sent");
+        var resume = new org.springframework.mock.web.MockPart("resume", "fixture.pdf", new byte[1]);
+        resume.getHeaders().setContentType(org.springframework.http.MediaType.APPLICATION_PDF);
+        mvc.perform(multipart("/email/send").part(application, resume)
+                .header("Authorization", candidate)).andExpect(status().isOk());
+        verify(email).sendApplicationEmail(argThat(dto -> "Fictional Candidate".equals(dto.getCandidateName())
+                && EMAIL.equals(dto.getCandidateEmail())), any());
+        var id = UUID.randomUUID();
+        var sid = UUID.randomUUID();
+        mvc.perform(get("/api/admin/job-posts").header("Authorization", "Bearer " + jwt.issue(id, sid).getTokenValue()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private String credential(String role) {
+        var user = new AuthenticatedUser(UUID.randomUUID(), "Fictional Candidate", EMAIL, role, true);
+        var session = UUID.randomUUID();
+        when(sessions.currentUser(user.id(), session)).thenReturn(Optional.of(user));
+        return "Bearer " + jwt.issue(user.id(), session).getTokenValue();
+    }
+
+    @Test
+    void signedRoleClaimCannotOverrideCurrentCandidateRoleAndExpiredTokenIsRejected() throws Exception {
+        var user = account();
+        var sid = UUID.randomUUID();
+        when(sessions.currentUser(user.id(), sid)).thenReturn(Optional.of(user));
+        var live = jwt.issue(user.id(), sid);
+        var key = new javax.crypto.spec.SecretKeySpec(new byte[32], "HmacSHA256");
+        var encoder = org.springframework.security.oauth2.jwt.NimbusJwtEncoder.withSecretKey(key).build();
+        var claims = org.springframework.security.oauth2.jwt.JwtClaimsSet.builder()
+                .claims(values -> values.putAll(live.getClaims())).claim("role", "ADMIN").build();
+        var headers = org.springframework.security.oauth2.jwt.JwsHeader.with(
+                org.springframework.security.oauth2.jose.jws.MacAlgorithm.HS256).build();
+        var parameters = org.springframework.security.oauth2.jwt.JwtEncoderParameters.from(headers, claims);
+        mvc.perform(get("/api/admin/job-posts").header("Authorization", "Bearer " + encoder.encode(parameters).getTokenValue()))
+                .andExpect(status().isForbidden());
+        var expired = claims.getIssuedAt().minusSeconds(1);
+        var expiredClaims = org.springframework.security.oauth2.jwt.JwtClaimsSet.builder()
+                .claims(values -> values.putAll(claims.getClaims())).issuedAt(expired.minusSeconds(10))
+                .expiresAt(expired).build();
+        mvc.perform(get("/api/admin/job-posts").header("Authorization", "Bearer " + encoder.encode(
+                        org.springframework.security.oauth2.jwt.JwtEncoderParameters.from(headers, expiredClaims)).getTokenValue()))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(jobs);
     }
 
     @Test
@@ -174,10 +285,12 @@ class TokenSecurityTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({ApiSecurityConfig.class, TokenController.class, ApiExceptionHandler.class})
+    @Import({ApiSecurityConfig.class, TokenController.class, ApiExceptionHandler.class, JobPostController.class, EmailController.class})
     static class Web {
         @Bean RefreshSessions refreshSessions() { return mock(RefreshSessions.class); }
         @Bean AuthRateLimiter authRateLimiter() { return mock(AuthRateLimiter.class); }
+        @Bean JobPostService jobPostService() { return mock(JobPostService.class); }
+        @Bean EmailService emailService() { return mock(EmailService.class); }
         @Bean JwtTokens jwtTokens() {
             var clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
             return new JwtTokens(clock, Base64.getEncoder().encodeToString(new byte[32]), "",

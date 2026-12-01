@@ -57,7 +57,7 @@ public class GoogleAuthController {
     public ResponseEntity<NonceResponse> linkAttempt(@AuthenticationPrincipal AuthenticatedUser user,
             HttpServletRequest request, HttpServletResponse response) {
         guard(request, response);
-        return issue(candidateId(user), LINK);
+        return issue(accountId(user), LINK);
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -82,7 +82,7 @@ public class GoogleAuthController {
             @CookieValue(name = LINK, required = false) String browser, HttpServletRequest request,
             HttpServletResponse response) {
         guard(request, response);
-        UUID id = candidateId(user);
+        UUID id = accountId(user);
         JsonNode body = input.body();
         var identity = verify(body, Set.of("credential", "code", "password"));
         if (!identity.email().equalsIgnoreCase(user.email())) {
@@ -147,8 +147,8 @@ public class GoogleAuthController {
         }
     }
 
-    private static UUID candidateId(AuthenticatedUser user) {
-        if (user == null || !"CANDIDATE".equals(user.role())) {
+    private static UUID accountId(AuthenticatedUser user) {
+        if (user == null || !user.emailVerified()) {
             throw invalidCredentials();
         }
         return user.id();

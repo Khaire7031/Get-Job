@@ -174,14 +174,15 @@ class GoogleSecurityTest {
     }
 
     @Test
-    void rejectsAdminLinkingAndDifferentMailboxAndAppliesPasswordRateLimit() throws Exception {
+    void permitsAdminLinkAttemptButRejectsDifferentMailboxAndAppliesPasswordRateLimit() throws Exception {
         var user = candidate();
         var session = UUID.randomUUID();
         String bearer = "Bearer " + jwt.issue(user.id(), session).getTokenValue();
         var admin = new AuthenticatedUser(user.id(), user.fullName(), user.email(), "ADMIN", true);
-        when(sessions.currentUser(user.id(), session)).thenReturn(Optional.of(admin), Optional.of(user));
+        when(sessions.currentUser(user.id(), session)).thenReturn(Optional.of(admin));
+        when(attempts.begin(user.id())).thenReturn(new GoogleAttempts.Attempt(NONCE, BROWSER));
         mvc.perform(request(GOOGLE + "/link/attempt").header("Authorization", bearer))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isOk());
         var other = new GoogleCredentials.Identity("other", "other@gmail.com", "Other", NONCE, true);
         when(credentials.verify("fixture-token")).thenReturn(Optional.of(other), Optional.of(IDENTITY));
         mvc.perform(request(GOOGLE + "/link").header("Authorization", bearer).cookie(browser("link")).content(LINK_BODY))
@@ -189,7 +190,9 @@ class GoogleSecurityTest {
         when(limits.allowEmail(AuthRateLimiter.Action.GOOGLE_LINK, EMAIL)).thenReturn(false);
         mvc.perform(request(GOOGLE + "/link").header("Authorization", bearer).cookie(browser("link")).content(LINK_BODY))
                 .andExpect(status().isUnauthorized());
-        verifyNoInteractions(attempts, accounts);
+        verify(attempts).begin(user.id());
+        verifyNoMoreInteractions(attempts);
+        verifyNoInteractions(accounts);
     }
 
     private MockHttpServletRequestBuilder request(String path) {

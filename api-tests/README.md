@@ -86,3 +86,16 @@ Identity Services popup with the nonce issued to that browser. Keep the CSRF,
 attempt and refresh cookies in the same browser and keep live credentials out
 of fixture files. Use `auth/negative-tests.http` for request rejection checks.
 [Google Sign-In setup](../docs/setup/google-sign-in-setup.md)
+
+## AUTH-006 authorization fixtures
+
+Use trusted local HTTPS and mocked Gmail. Start with the public job reads.
+Log in as separately prepared fictional candidate and admin accounts using
+`auth/login.http`. Supply their access tokens to the relevant fixtures in
+memory. With the admin token, create a fictional public job and inspect it
+using `auth/authorization.http`. Copy its UUID into the fixture variables.
+With the candidate token, run `email/send-email.http` using the verified
+candidate email and the synthetic resume. Then run the anonymous, role and
+email mismatch negatives in `auth/authorization.http`. Bearer-only job and
+application routes do not require the CSRF cookie. Login, refresh, logout and
+Google flows still use their existing CSRF contracts.

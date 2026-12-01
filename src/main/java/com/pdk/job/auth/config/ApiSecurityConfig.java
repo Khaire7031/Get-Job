@@ -30,6 +30,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.csrf.CsrfFilter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
@@ -59,8 +60,7 @@ public class ApiSecurityConfig {
 
     @Bean
     @Order(2)
-    SecurityFilterChain endpointGate(HttpSecurity http, UrlBasedCorsConfigurationSource apiCors, Environment env,
-            @Value("${gjn.auth.legacy-development-endpoints-enabled:false}") boolean legacy) throws Exception {
+    SecurityFilterChain endpointGate(HttpSecurity http, UrlBasedCorsConfigurationSource apiCors, Environment env) throws Exception {
         boolean development = env.acceptsProfiles(Profiles.of("development & !production"));
         common(http, apiCors);
         // This chain does not use cookie authentication. Registration is same-origin JSON with Strict cookies.
@@ -70,10 +70,8 @@ public class ApiSecurityConfig {
             if (development) {
                 routes.requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/resend-otp",
                         "/api/auth/verify-email").permitAll();
-                if (legacy) {
-                    routes.requestMatchers(HttpMethod.GET, "/api/job-posts", "/api/job-posts/{id}").permitAll();
-                    routes.requestMatchers(HttpMethod.POST, "/api/job-posts", "/email/send").permitAll();
-                }
+                routes.requestMatchers(HttpMethod.GET, "/api/job-posts", "/api/job-posts/{id}").permitAll();
+                routes.requestMatchers(HttpMethod.HEAD, "/api/job-posts", "/api/job-posts/{id}").permitAll();
             }
             routes.anyRequest().denyAll();
         });
@@ -99,15 +97,24 @@ public class ApiSecurityConfig {
                 @Value("${gjn.auth.google-sign-in-enabled:false}") boolean google) throws Exception {
             common(http, apiCors);
             var bearer = new DefaultBearerTokenResolver();
-            http.securityMatcher("/api/auth/login", "/api/auth/refresh", "/api/auth/logout", "/api/auth/me",
-                            "/api/auth/csrf", "/api/auth/google", "/api/auth/google/attempt",
-                            "/api/auth/google/link", "/api/auth/google/link/attempt")
+            var paths = PathPatternRequestMatcher.withDefaults();
+            var createJob = paths.matcher(HttpMethod.POST, "/api/job-posts");
+            var apply = paths.matcher(HttpMethod.POST, "/email/send");
+            var adminJobs = paths.matcher("/api/admin/job-posts/**");
+            http.securityMatcher(new org.springframework.security.web.util.matcher.OrRequestMatcher(
+                            paths.matcher("/api/auth/login"), paths.matcher("/api/auth/refresh"),
+                            paths.matcher("/api/auth/logout"), paths.matcher("/api/auth/me"),
+                            paths.matcher("/api/auth/csrf"), paths.matcher("/api/auth/google"),
+                            paths.matcher("/api/auth/google/attempt"), paths.matcher("/api/auth/google/link"),
+                            paths.matcher("/api/auth/google/link/attempt"), createJob, apply, adminJobs))
                     .csrf(config -> config.csrfTokenRepository(csrf)
                             .withObjectPostProcessor(new ObjectPostProcessor<CsrfFilter>() {
                                 @Override
                                 public <O extends CsrfFilter> O postProcess(O filter) {
                                     // Keep CSRF enabled on the Google link POSTs even with a bearer token.
-                                    filter.setRequireCsrfProtectionMatcher(CsrfFilter.DEFAULT_CSRF_MATCHER);
+                                    filter.setRequireCsrfProtectionMatcher(request ->
+                                            CsrfFilter.DEFAULT_CSRF_MATCHER.matches(request)
+                                            && !createJob.matches(request) && !apply.matches(request));
                                     return filter;
                                 }
                             }))
@@ -120,12 +127,17 @@ public class ApiSecurityConfig {
                         routes.requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
                                 .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
                                 .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
+                                .requestMatchers(createJob).hasRole("ADMIN")
+                                .requestMatchers(apply).hasRole("CANDIDATE")
+                                .requestMatchers(HttpMethod.GET, "/api/admin/job-posts", "/api/admin/job-posts/{id}").hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.HEAD, "/api/admin/job-posts", "/api/admin/job-posts/{id}").hasRole("ADMIN")
                                 .anyRequest().denyAll();
                     })
                     .oauth2ResourceServer(resource -> resource
                             .bearerTokenResolver(request -> {
                                 String path = request.getRequestURI().substring(request.getContextPath().length());
-                                return "/api/auth/me".equals(path) || google && List.of(
+                                return createJob.matches(request) || apply.matches(request) || adminJobs.matches(request)
+                                        || "/api/auth/me".equals(path) || google && List.of(
                                         "/api/auth/google/link", "/api/auth/google/link/attempt").contains(path)
                                         ? bearer.resolve(request) : null;
                             })

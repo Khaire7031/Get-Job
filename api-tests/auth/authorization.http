@@ -1,0 +1,47 @@
+@baseUrl = https://localhost:8443
+@adminToken = GET_JOB_NOW_ADMIN_ACCESS_TOKEN_PLACEHOLDER
+@candidateToken = GET_JOB_NOW_CANDIDATE_ACCESS_TOKEN_PLACEHOLDER
+@jobId = 00000000-0000-4000-8000-000000000001
+@boundary = GjnAuth006Fixture
+
+### Admin list (200, no-store)
+GET {{baseUrl}}/api/admin/job-posts
+Authorization: Bearer {{adminToken}}
+
+### Admin detail (200 or 404)
+GET {{baseUrl}}/api/admin/job-posts/{{jobId}}
+Authorization: Bearer {{adminToken}}
+
+### Missing bearer (401)
+GET {{baseUrl}}/api/admin/job-posts
+
+### Candidate cannot read admin records (403)
+GET {{baseUrl}}/api/admin/job-posts/{{jobId}}
+Authorization: Bearer {{candidateToken}}
+
+### Anonymous creation (401)
+POST {{baseUrl}}/api/job-posts
+
+### Anonymous application (401)
+POST {{baseUrl}}/email/send
+
+### Admin application (403)
+POST {{baseUrl}}/email/send
+Authorization: Bearer {{adminToken}}
+
+### Address mismatch (400). Sign in as candidate@example.com for this fixture.
+POST {{baseUrl}}/email/send
+Authorization: Bearer {{candidateToken}}
+Content-Type: multipart/form-data; boundary={{boundary}}
+
+--{{boundary}}
+Content-Disposition: form-data; name="application"
+Content-Type: application/json
+
+{"jobId":"{{jobId}}","candidateName":"Example Candidate","candidateEmail":"other@example.com","phone":"+919000000000","replySharingConsent":true}
+--{{boundary}}
+Content-Disposition: form-data; name="resume"; filename="synthetic-resume.pdf"
+Content-Type: application/pdf
+
+< ../email/synthetic-resume.pdf
+--{{boundary}}--

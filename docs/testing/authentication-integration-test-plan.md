@@ -108,7 +108,6 @@ $jar = (Resolve-Path .\target\Get-Job-Now-0.0.1-SNAPSHOT.jar).Path
 $env:GJN_AUTH_REGISTRATION_ENABLED = 'true'
 $env:GJN_AUTH_JWT_ENABLED = 'true'
 $env:GJN_AUTH_OTP_DELIVERY_ENABLED = 'false'
-$env:GJN_AUTH_LEGACY_DEVELOPMENT_ENDPOINTS_ENABLED = 'false'
 Push-Location $scratch
 try {
     java -jar $jar --spring.profiles.active=development --server.address=127.0.0.1 --server.port=8080 --server.forward-headers-strategy=framework
@@ -374,6 +373,32 @@ The fixture cleaned its generated schemas and the launcher cleared the
 private process variables. The branch and private marker remain available.
 Final offline verification passed 231 Maven tests, including 97
 authentication tests, and all 20 importer checks.
+
+## GJN-AUTH-006 approval checkpoint
+
+After separate approval, use the existing pinned disposable Neon launcher
+in `Test` mode and the existing private marker. The fixture uses generated
+schemas only. Collect the count and outcome of all 18 scenarios and verify
+schema cleanup. Preserve the 120-second populated V1 upgrade deadline. Verify the
+fresh V1–V7 result and the populated V1 and V5 upgrades, including the
+additional V6-to-V7 step. Verify the four added cases for concurrent
+promotion, revocation and audit consistency, failed-audit rollback,
+Google identity preservation and eligibility, and public projection of
+stored data. Promotion in these cases targets synthetic accounts created
+inside the fixture schemas.
+
+The initial owner-approved verification executed 18 cases, with 17 passes
+and one timeout error in the three-stage populated V5 upgrade. All four
+new authorization cases passed. The timed-out case took 140 seconds with
+interrupted teardown, including 51 seconds at initial pool startup. Its
+fixture deadline is now 180 seconds. Under the existing preflight, a
+separate exact-schema cleanup confirmed the interrupted schema was gone
+before retrying that single case. All previous assertions were preserved.
+The first focused rerun hit PostgreSQL connection reset `08006` at V7.
+The second focused rerun passed and completed normal teardown. All 18
+distinct scenarios passed across the full and focused runs. Published
+migrations were unchanged. See the evidence for the separate counts.
+[AUTH-006 verification evidence](../codex-evidence/GJN-AUTH-006.md#owner-approved-postgresql-verification)
 
 ## Phase 3 certificate approval
 

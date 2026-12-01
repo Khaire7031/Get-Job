@@ -277,7 +277,7 @@ Production startup Flyway safeguards are unchanged.
 
 ## JWT login and refresh (controlled development only)
 
-Apply the current Flyway migrations through V6 to disposable PostgreSQL. Enable `GJN_AUTH_JWT_ENABLED=true` as well
+Apply the current Flyway migrations through V7 to an approved disposable PostgreSQL database. Enable `GJN_AUTH_JWT_ENABLED=true` as well
 as registration. Set `GJN_AUTH_JWT_SIGNING_KEY` to at least 32 independently
 generated random bytes encoded as standard Base64. Keep this key separate
 from the OTP key. Keep live OTP delivery off. Serve the API and browser
@@ -293,10 +293,11 @@ window, within a seven-day absolute limit. A replay revokes the whole family.
 See the [JWT design](docs/03-design/authentication-architecture.md) and
 [REST fixtures](api-tests/README.md).
 
-Production exposes health only at this milestone. Legacy job and application
-email routes require an explicit development opt-in via
-`GJN_AUTH_LEGACY_DEVELOPMENT_ENDPOINTS_ENABLED=true` and are intended for
-controlled fixtures with mocked email.
+Production exposes health only. In development, anyone can read public job
+summaries. Admin bearer sessions can create and inspect complete job records.
+Candidate bearer sessions can submit applications using the verified account
+identity. [Authorization architecture](docs/03-design/authorization-architecture.md) ·
+[Owner provisioning guide](docs/setup/admin-provisioning-guide.md)
 
 ## Google Sign-In in development
 

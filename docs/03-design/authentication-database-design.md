@@ -80,3 +80,12 @@ session issuance share one transaction. A competing identity insertion rolls
 back an uncommitted candidate or pending-account conversion. Linking locks and
 validates the active candidate row before inserting the identity and preserves
 the existing UUID, role and password.
+
+## V7 administrator provisioning audit
+
+`admin_provisioning_audit` records an event UUID, target user UUID with a
+foreign key, the fixed promotion event and owner CLI source, prior and new
+roles, and timestamp. The target and timestamp index supports account
+history lookup. Promotion locks the account, updates its role, revokes
+prior sessions and tokens, and inserts one audit event in the same
+transaction. Credentials and email addresses are absent from the audit.

@@ -1,14 +1,17 @@
-@baseUrl = http://localhost:3000
+@baseUrl = https://localhost:8443
+@candidateToken = GET_JOB_NOW_CANDIDATE_ACCESS_TOKEN_PLACEHOLDER
 @boundary = GetJobNowNegativeBoundary
 
 ### Legacy JSON is rejected (415)
 POST {{baseUrl}}/email/send
+Authorization: Bearer {{candidateToken}}
 Content-Type: application/json
 
 {}
 
 ### Missing resume (400)
 POST {{baseUrl}}/email/send
+Authorization: Bearer {{candidateToken}}
 Content-Type: multipart/form-data; boundary={{boundary}}
 
 --{{boundary}}
@@ -20,6 +23,7 @@ Content-Type: application/json
 
 ### False consent is rejected before any database or Gmail call (400)
 POST {{baseUrl}}/email/send
+Authorization: Bearer {{candidateToken}}
 Content-Type: multipart/form-data; boundary={{boundary}}
 
 --{{boundary}}
@@ -36,6 +40,7 @@ Content-Type: application/pdf
 
 ### Invalid PDF bytes (415)
 POST {{baseUrl}}/email/send
+Authorization: Bearer {{candidateToken}}
 Content-Type: multipart/form-data; boundary={{boundary}}
 
 --{{boundary}}
@@ -52,6 +57,7 @@ This is fictional plain text.
 
 ### Malformed JSON application part (400)
 POST {{baseUrl}}/email/send
+Authorization: Bearer {{candidateToken}}
 Content-Type: multipart/form-data; boundary={{boundary}}
 
 --{{boundary}}
@@ -68,6 +74,7 @@ Content-Type: application/pdf
 
 ### Malformed UUID is rejected before lookup (400)
 POST {{baseUrl}}/email/send
+Authorization: Bearer {{candidateToken}}
 Content-Type: multipart/form-data; boundary={{boundary}}
 
 --{{boundary}}
@@ -84,6 +91,7 @@ Content-Type: application/pdf
 
 ### Invalid professional information (400 before service)
 POST {{baseUrl}}/email/send
+Authorization: Bearer {{candidateToken}}
 Content-Type: multipart/form-data; boundary={{boundary}}
 
 --{{boundary}}

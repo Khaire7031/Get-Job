@@ -106,7 +106,7 @@ class AuthPostgresIT {
     @Test
     @Timeout(120) // This case performs two Flyway runs over the remote link.
     void freshMigrationAndUpgradeFromPopulatedV1() {
-        assertEquals(6, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
+        assertEquals(7, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
                 .query(Integer.class).single());
         String upgradeSchema = fixture.newSchema();
         fixture.create(admin, upgradeSchema);
@@ -122,14 +122,14 @@ class AuthPostgresIT {
             latest.validate();
             assertEquals("Synthetic legacy job", upgrade.sql("SELECT job_title FROM job_posts WHERE id = :id")
                     .param("id", job).query(String.class).single());
-            assertEquals("6", latest.info().current().getVersion().getVersion());
+            assertEquals("7", latest.info().current().getVersion().getVersion());
         } finally {
             fixture.drop(admin, upgradeSchema);
         }
     }
 
     @Test
-    @Timeout(120)
+    @Timeout(180) // Three Flyway runs plus validation and cleanup took 140 seconds on the disposable link.
     void upgradeFromV5PreservesExistingUsersJobsAndIdentities() {
         String schema = fixture.newSchema();
         fixture.create(admin, schema);
@@ -155,7 +155,7 @@ class AuthPostgresIT {
                     INSERT INTO user_identities (id, user_id, provider, provider_subject)
                     VALUES (:id, :user, 'GOOGLE', 'v5-fixture-subject')
                     """).param("id", identity).param("user", user).update();
-            var latest = fixture.flyway(pool, schema, null);
+            var latest = fixture.flyway(pool, schema, "6");
             assertEquals(1, latest.migrate().migrationsExecuted);
             latest.validate();
             assertEquals("6", latest.info().current().getVersion().getVersion());
@@ -172,6 +172,16 @@ class AuthPostgresIT {
                     SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema()
                         AND indexname = 'ix_google_auth_attempts_expiry'
                     """).query(Integer.class).single());
+            var v7 = fixture.flyway(pool, schema, null);
+            assertEquals(1, v7.migrate().migrationsExecuted);
+            v7.validate();
+            assertEquals("7", v7.info().current().getVersion().getVersion());
+            assertEquals("V5 fixture job", upgrade.sql("SELECT job_title FROM job_posts WHERE id = :id")
+                    .param("id", job).query(String.class).single());
+            assertEquals(user, upgrade.sql("SELECT id FROM users WHERE normalized_email = :email AND role = 'CANDIDATE'")
+                    .param("email", email).query(UUID.class).single());
+            assertEquals(user, upgrade.sql("SELECT user_id FROM user_identities WHERE id = :id")
+                    .param("id", identity).query(UUID.class).single());
             assertThrows(DataIntegrityViolationException.class, () -> upgrade.sql("""
                     INSERT INTO user_identities (id, user_id, provider, provider_subject)
                     VALUES (:id, :user, 'GOOGLE', 'v5-fixture-subject')
@@ -186,6 +196,100 @@ class AuthPostgresIT {
                     """).param("id", UUID.randomUUID()).param("user", user).update());
         } finally {
             fixture.drop(admin, schema);
+        }
+    }
+
+    @Test
+    void concurrentAdminPromotionRevokesSessionsAndAuditsOnlyOnce() throws Exception {
+        String email = activeCandidate();
+        var original = sessions.login(email, PASSWORD).orElseThrow();
+        var access = application.getBean(JwtTokens.class).decoder().decode(original.accessToken());
+        var originalSession = UUID.fromString(access.getClaimAsString("sid"));
+        assertEquals("CANDIDATE", sessions.currentUser(original.user().id(), originalSession).orElseThrow().role());
+        String hash = passwordHash(email);
+        var results = race(() -> promote(email), () -> promote(email));
+        assertEquals(1, results.stream().filter(AdminProvisioning.Outcome.PROMOTED::equals).count());
+        assertEquals(1, results.stream().filter(AdminProvisioning.Outcome.ALREADY_ADMIN::equals).count());
+        assertEquals(hash, passwordHash(email));
+        assertTrue(sessions.refresh(original.refreshToken()).isEmpty());
+        assertTrue(sessions.currentUser(original.user().id(), originalSession).isEmpty());
+        var fresh = sessions.login(email, PASSWORD).orElseThrow();
+        assertEquals(original.user().id(), fresh.user().id());
+        assertEquals("ADMIN", fresh.user().role());
+        assertEquals(1, db.sql("SELECT count(*) FROM admin_provisioning_audit WHERE target_user_id = :id")
+                .param("id", fresh.user().id()).query(Integer.class).single());
+        assertEquals("OWNER_CLI", db.sql("SELECT source FROM admin_provisioning_audit WHERE target_user_id = :id")
+                .param("id", fresh.user().id()).query(String.class).single());
+    }
+
+    @Test
+    void adminPromotionRollsBackRoleAndRevocationIfAuditWriteFails() throws Exception {
+        String email = activeCandidate();
+        var session = sessions.login(email, PASSWORD).orElseThrow();
+        try (var pool = fixture.pool(schema); var connection = pool.getConnection(); var statement = connection.createStatement()) {
+            statement.execute("CREATE TEMP TABLE admin_provisioning_audit (LIKE " + schema
+                    + ".admin_provisioning_audit INCLUDING ALL, CHECK (false))");
+            assertThrows(java.sql.SQLException.class, () -> AdminProvisioning.promote(connection, email));
+        }
+        assertEquals("CANDIDATE", sessions.refresh(session.refreshToken()).orElseThrow().user().role());
+        assertEquals(0, db.sql("SELECT count(*) FROM admin_provisioning_audit WHERE target_user_id = :id")
+                .param("id", session.user().id()).query(Integer.class).single());
+    }
+
+    @Test
+    void promotionPreservesGoogleIdentityAndRejectsUnverifiedOrDisabledUsers() throws Exception {
+        String email = activeCandidate();
+        var accounts = application.getBean(GoogleAccounts.class);
+        var identity = google(email, UUID.randomUUID().toString());
+        var candidate = sessions.login(email, PASSWORD).orElseThrow().user();
+        accounts.link(candidate, identity, PASSWORD, false);
+        assertEquals(AdminProvisioning.Outcome.PROMOTED, promote(email));
+        var googleUser = accounts.signIn(identity, false).user();
+        assertEquals(candidate.id(), googleUser.id());
+        assertEquals("ADMIN", googleUser.role());
+        String pending = email();
+        register(pending, challenges.newRegistrationSecret());
+        assertEquals(AdminProvisioning.Outcome.INELIGIBLE, promote(pending));
+        assertEquals(AdminProvisioning.Outcome.INELIGIBLE, promote(email()));
+        db.sql("UPDATE users SET status = 'DISABLED' WHERE id = :id").param("id", googleUser.id()).update();
+        assertEquals(AdminProvisioning.Outcome.INELIGIBLE, promote(email));
+    }
+
+    private String activeCandidate() {
+        String email = email();
+        String browser = challenges.newRegistrationSecret();
+        register(email, browser);
+        assertTrue(registrations.verify(email, browser, issued(email).code()));
+        return email;
+    }
+
+    private AdminProvisioning.Outcome promote(String email) throws java.sql.SQLException {
+        try (var connection = appPool.getConnection()) {
+            return AdminProvisioning.promote(connection, email);
+        }
+    }
+
+    @Test
+    void publicProjectionLeavesPrivateJobRecordsIntact() {
+        UUID id = UUID.randomUUID();
+        db.sql("""
+                INSERT INTO job_posts (id, job_title, company_name, status, visibility, hr_email, job_description)
+                VALUES (:id, 'Engineer', 'Example Labs', 'ACTIVE', 'PUBLIC', 'recruiter@example.com',
+                    'Call +1 555 123 4567 or email recruiter@example.com')
+                """).param("id", id).update();
+        var factory = application.getBean(EntityManagerFactory.class);
+        try (var manager = factory.createEntityManager()) {
+            JobPost stored = manager.find(JobPost.class, id);
+            assertTrue(com.pdk.job.service.JobPostService.JobPostService.isPublic(stored));
+            var publicJob = com.pdk.job.dto.PublicJob.from(stored);
+            assertEquals(id, publicJob.id());
+            assertEquals("Engineer", publicJob.jobTitle());
+            assertEquals("recruiter@example.com", stored.getHrEmail());
+            assertTrue(stored.getJobDescription().contains("+1 555 123 4567"));
+        }
+        db.sql("UPDATE job_posts SET visibility = 'PRIVATE' WHERE id = :id").param("id", id).update();
+        try (var manager = factory.createEntityManager()) {
+            assertFalse(com.pdk.job.service.JobPostService.JobPostService.isPublic(manager.find(JobPost.class, id)));
         }
     }
 

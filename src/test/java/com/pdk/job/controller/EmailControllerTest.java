@@ -30,19 +30,59 @@ class EmailControllerTest {
     @Autowired private MockMvc mvc;
     @MockitoBean private EmailService service;
 
+    static java.security.Principal candidatePrincipal() {
+        var user = new com.pdk.job.auth.dto.AuthenticatedUser(java.util.UUID.fromString(ID),
+                "Verified Candidate", "candidate@example.com", "CANDIDATE", true);
+        return org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+                .authenticated(user, null, java.util.List.of());
+    }
+
+    private static org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder candidateMultipart() {
+        var request = multipart(PATH);
+        request.principal(candidatePrincipal());
+        return request;
+    }
+
     @Test
     void acceptsMultipartAndPreservesSuccessResponse() throws Exception {
         when(service.sendApplicationEmail(any(), any())).thenReturn("Application email sent successfully!");
-        mvc.perform(multipart(PATH).part(application(APPLICATION), resume()))
+        mvc.perform(candidateMultipart().part(application(APPLICATION), resume()))
                 .andExpect(status().isOk()).andExpect(content().string("Application email sent successfully!"));
-        verify(service).sendApplicationEmail(argThat(dto -> Boolean.TRUE.equals(dto.getReplySharingConsent())),
+        verify(service).sendApplicationEmail(argThat(dto -> Boolean.TRUE.equals(dto.getReplySharingConsent())
+                        && "Verified Candidate".equals(dto.getCandidateName())
+                        && "candidate@example.com".equals(dto.getCandidateEmail())),
                 argThat(upload -> upload.getContentType().equals("application/pdf")));
+    }
+
+    @Test
+    void rejectsDifferentCandidateEmailBeforeDelivery() throws Exception {
+        mvc.perform(candidateMultipart().part(application(APPLICATION.replace("candidate@example.com", "other@example.com")), resume()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("candidate_email_mismatch"));
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void controllerRejectsMissingOrUntrustedCandidateContextEvenWithoutTheFilterChain() throws Exception {
+        mvc.perform(multipart(PATH).part(application(APPLICATION), resume())).andExpect(status().isUnauthorized());
+        var wrongPrincipal = org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+                .authenticated("fixture", null, java.util.List.of());
+        mvc.perform(multipart(PATH).part(application(APPLICATION), resume()).principal(wrongPrincipal))
+                .andExpect(status().isUnauthorized());
+        for (String role : java.util.List.of("CANDIDATE", "ADMIN")) {
+            var user = new com.pdk.job.auth.dto.AuthenticatedUser(java.util.UUID.fromString(ID),
+                    "Example Candidate", "candidate@example.com", role, false);
+            var auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+                    .authenticated(user, null, java.util.List.of());
+            mvc.perform(multipart(PATH).part(application(APPLICATION), resume()).principal(auth))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(service);
     }
 
     @Test
     void acceptsOptionalProfessionalFields() throws Exception {
         when(service.sendApplicationEmail(any(), any())).thenReturn("Application email sent successfully!");
-        mvc.perform(multipart(PATH).part(application(withProfessional("""
+        mvc.perform(candidateMultipart().part(application(withProfessional("""
                 "education":"Information Technology","institution":"Example Institute","experienceSummary":"I built an API.",
                 "skills":["Java","Spring Boot"],"certifications":["Example Certificate"]
                 """)), resume())).andExpect(status().isOk());
@@ -56,7 +96,7 @@ class EmailControllerTest {
     @ParameterizedTest
     @MethodSource("invalidProfessionalFields")
     void rejectsInvalidProfessionalFieldsBeforeSend(String field) throws Exception {
-        mvc.perform(multipart(PATH).part(application(withProfessional(field)), resume()))
+        mvc.perform(candidateMultipart().part(application(withProfessional(field)), resume()))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
         verifyNoInteractions(service);
@@ -85,7 +125,7 @@ class EmailControllerTest {
     @ParameterizedTest
     @ValueSource(strings = {"missing_application", "missing_resume", "duplicate", "extra"})
     void requiresExactlyTheIntendedParts(String scenario) throws Exception {
-        var request = multipart(PATH);
+        var request = candidateMultipart();
         if (!scenario.equals("missing_application")) request.part(application(APPLICATION));
         if (!scenario.equals("missing_resume")) request.part(resume());
         if (scenario.equals("duplicate")) request.part(resume());
@@ -97,7 +137,7 @@ class EmailControllerTest {
     @ParameterizedTest
     @MethodSource("invalidApplications")
     void rejectsInvalidApplicationBeforeService(String json) throws Exception {
-        mvc.perform(multipart(PATH).part(application(json), resume()))
+        mvc.perform(candidateMultipart().part(application(json), resume()))
                 .andExpect(status().isBadRequest()).andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
         verifyNoInteractions(service);
     }
@@ -120,7 +160,7 @@ class EmailControllerTest {
             "422,invalid_recruiter_email", "502,email_upstream_failure", "503,email_unavailable"})
     void returnsConsistentServiceErrors(int statusCode, String code) throws Exception {
         when(service.sendApplicationEmail(any(), any())).thenThrow(new ApiFailure(statusCode, code, "Safe detail"));
-        mvc.perform(multipart(PATH).part(application(APPLICATION), resume()))
+        mvc.perform(candidateMultipart().part(application(APPLICATION), resume()))
                 .andExpect(status().is(statusCode)).andExpect(jsonPath("$.code").value(code))
                 .andExpect(jsonPath("$.detail").value("Safe detail"));
     }
@@ -128,7 +168,7 @@ class EmailControllerTest {
     @Test
     void sanitizesUnexpectedErrors() throws Exception {
         when(service.sendApplicationEmail(any(), any())).thenThrow(new IllegalStateException("private"));
-        mvc.perform(multipart(PATH).part(application(APPLICATION), resume()))
+        mvc.perform(candidateMultipart().part(application(APPLICATION), resume()))
                 .andExpect(status().isInternalServerError()).andExpect(jsonPath("$.code").value("internal_error"));
     }
 
@@ -143,7 +183,7 @@ class EmailControllerTest {
     void requiresApplicationJsonMediaTypeEvenForReadableVendorJson() throws Exception {
         MockPart part = application(APPLICATION);
         part.getHeaders().setContentType(MediaType.parseMediaType("application/vnd.example+json"));
-        mvc.perform(multipart(PATH).part(part, resume()))
+        mvc.perform(candidateMultipart().part(part, resume()))
                 .andExpect(status().isUnsupportedMediaType())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
         verifyNoInteractions(service);

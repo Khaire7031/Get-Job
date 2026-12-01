@@ -1,4 +1,5 @@
-@baseUrl = http://localhost:3000
+@baseUrl = https://localhost:8443
+@adminToken = GET_JOB_NOW_ADMIN_ACCESS_TOKEN_PLACEHOLDER
 
 ### Look up an unseeded UUID (404, read-only)
 # @name getUnknownJob
@@ -11,6 +12,7 @@ GET {{baseUrl}}/api/job-posts/not-a-uuid
 ### Reject malformed JSON (400, rejected by request parsing)
 # @name createMalformedJob
 POST {{baseUrl}}/api/job-posts
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -19,6 +21,7 @@ Content-Type: application/json
 # Potential write. Run only on an isolated database and seed this exact URL first.
 # @name createDuplicateJob
 POST {{baseUrl}}/api/job-posts
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {

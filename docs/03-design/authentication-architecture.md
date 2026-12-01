@@ -37,7 +37,7 @@ production keeps its health-only gate.
 
 GJN-AUTH-001 recommended server-side browser sessions because a single backend and browser frontend benefit from simpler revocation and fewer credential types. The owner explicitly chose JWT together with email/password and Google Sign-In, a seven-day refresh session and password recovery. The resulting design uses signed, short-lived access credentials with server-side refresh state. Independent access-token verification can support future API consumers. Signing key management, refresh rotation and revocation checks add operational work. The owner supplied the decision and product requirements. Additional motivations were not recorded. Spring Session JDBC is outside the approved design.
 
-Guests have no persisted role. Candidates can register and eventually manage only their own profile, resume and applications. Owner-provisioned administrators can manage job posts under audited access with MFA. There is no public administrator or recruiter registration.
+Guests have no persisted role. Candidates can register and submit applications with their verified account identity. Owner-provisioned administrators can create and inspect jobs. Production MFA and stronger step-up remain future considerations. There is no public administrator or recruiter registration.
 
 ## Approved defaults
 
@@ -82,8 +82,8 @@ admission reuse the registration limits. The access lifetime defaults to
 15 minutes. Every authenticated `/me` request validates the signature and
 joining user/session state. Token revocation is therefore effective on the
 next protected request despite any remaining signature validity. Role comes
-from the current user row. There are no privileged administrator routes in
-this milestone.
+from the current user row. AUTH-006 uses the same check for admin job and
+candidate application routes.
 
 The opaque refresh token contains 256 random bits. Its digest is the only
 stored token value. The host-only `__Host-gjn-refresh` cookie has Secure,
@@ -165,7 +165,7 @@ Future Google Sign-In uses a separately configured client. Verify Google issuer,
 
 Future password reset requests return a generic response and use a separate `PASSWORD_RESET` challenge with a ten-minute expiry, shared abuse limits and verified mailbox delivery. Complete reset by consuming the proof and installing a new encoded password atomically. Revoke refresh families on reset and enforce revocation through the state check. Never authenticate as a side effect of recovery. Define a separate policy for Google-only users and administrators.
 
-## Endpoint authorization in AUTH-004
+## Endpoint authorization
 
 | Route | Access policy |
 | --- | --- |
@@ -174,11 +174,11 @@ Future password reset requests return a generic response and use a separate `PAS
 | `GET /api/auth/csrf`, `POST /api/auth/login` | Development only with registration and JWT flags enabled. Login requires the CSRF exchange. |
 | `POST /api/auth/refresh` and `/logout` | Same opt-in; CSRF required. Refresh requires live cookie. Logout revokes a recognized family and handles a missing cookie idempotently. |
 | `GET /api/auth/me` | Same opt-in; valid bearer token and live account/session required. |
-| `GET /api/job-posts` and `GET /api/job-posts/{id}` | Controlled development only with legacy endpoints enabled. Production reads fail closed until the public-safe DTO and publication filter are available. |
-| `POST /api/job-posts` and `POST /email/send` | Controlled development only with the separate legacy opt-in. Denied in production until authorized job writes and candidate delivery are ready. |
+| `GET/HEAD /api/job-posts` and `/api/job-posts/{id}` | Anonymous public job view in development. |
+| `POST /api/job-posts`, `GET/HEAD /api/admin/job-posts` and `/api/admin/job-posts/{id}` | Development with JWT and registration flags. Valid ADMIN bearer session required. |
+| `POST /email/send` | Development with JWT and registration flags. Valid CANDIDATE bearer session required. |
 | Unknown or other methods | Denied by default. |
 
 The filters do not create servlet sessions or offer HTML or HTTP Basic login.
-Production cannot enable development routes by setting the flags. Legacy
-development routes retain their existing unprotected behavior for controlled
-fixtures and must stay off outside a trusted environment.
+Production cannot enable development routes by setting the flags.
+[Detailed authorization contract](authorization-architecture.md)

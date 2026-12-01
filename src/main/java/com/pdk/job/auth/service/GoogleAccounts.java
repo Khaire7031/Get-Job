@@ -39,7 +39,7 @@ public class GoogleAccounts {
     public RefreshSessions.Grant signIn(GoogleCredentials.Identity identity, boolean mailboxVerified) {
         var existing = owner(identity.subject());
         if (existing.isPresent()) {
-            return sessions.start(candidate(existing.get()).orElseThrow(GoogleAccounts::invalid));
+            return sessions.start(activeAccount(existing.get()).orElseThrow(GoogleAccounts::invalid));
         }
         requireOwnership(identity, mailboxVerified);
         String name = displayName(identity);
@@ -77,7 +77,7 @@ public class GoogleAccounts {
         }
         var hash = db.sql("""
                 SELECT password_hash FROM users WHERE id = :id AND normalized_email = :email
-                    AND role = 'CANDIDATE' AND status = 'ACTIVE' AND email_verified_at IS NOT NULL
+                    AND status = 'ACTIVE' AND email_verified_at IS NOT NULL
                     AND password_hash IS NOT NULL FOR SHARE
                 """).param("id", user.id()).param("email", identity.email()).query(String.class).optional();
         if (hash.isEmpty() || !passwords.matches(password, hash.get())) {
@@ -86,12 +86,12 @@ public class GoogleAccounts {
         attach(user.id(), identity.subject());
     }
 
-    private Optional<AuthenticatedUser> candidate(UUID id) {
+    private Optional<AuthenticatedUser> activeAccount(UUID id) {
         return db.sql("""
-                SELECT full_name, email FROM users WHERE id = :id AND role = 'CANDIDATE'
+                SELECT full_name, email, role FROM users WHERE id = :id
                     AND status = 'ACTIVE' AND email_verified_at IS NOT NULL FOR SHARE
                 """).param("id", id).query((rs, row) ->
-                new AuthenticatedUser(id, rs.getString("full_name"), rs.getString("email"), "CANDIDATE", true)).optional();
+                new AuthenticatedUser(id, rs.getString("full_name"), rs.getString("email"), rs.getString("role"), true)).optional();
     }
 
     private void attach(UUID user, String subject) {

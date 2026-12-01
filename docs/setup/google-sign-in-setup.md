@@ -1,5 +1,9 @@
 # Google Sign-In setup
 
+Existing administrators can use an already linked identity or link Google
+after authenticating and confirming their current password. New accounts
+created through Google are candidates. [Owner provisioning guide](admin-provisioning-guide.md)
+
 Google Identity Services (GIS) returns an ID credential to a JavaScript popup callback. Serve the frontend and API from the same trusted HTTPS origin. Google Sign-In is available in opt-in development only.
 
 ## Google Cloud Console

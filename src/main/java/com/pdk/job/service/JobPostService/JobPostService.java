@@ -123,4 +123,14 @@ public class JobPostService {
                 return jobPostRepository.findById(id)
                                 .orElseThrow(() -> new ApiFailure(404, "job_not_found", "The requested job could not be found."));
         }
+
+        public static boolean isPublic(JobPost job) {
+                if (job == null || !"ACTIVE".equalsIgnoreCase(job.getStatus())) {
+                        return false;
+                }
+                String visibility = job.getVisibility();
+                return visibility == null || visibility.isBlank()
+                                || "PUBLIC".equalsIgnoreCase(visibility.strip())
+                                || "ANYONE".equalsIgnoreCase(visibility.strip());
+        }
 }

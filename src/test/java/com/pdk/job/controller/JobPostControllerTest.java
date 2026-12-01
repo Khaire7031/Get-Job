@@ -76,6 +76,31 @@ class JobPostControllerTest {
     }
 
     @Test
+    void suppressesContactLikeLabelsAndNonPublicVisibility() throws Exception {
+        var publicJob = job();
+        publicJob.setVisibility("ANYONE");
+        publicJob.setJobTitle("Reach recruiter@example.com");
+        publicJob.setCompanyName("Morgan Example");
+        publicJob.setHrName("Morgan Example");
+        publicJob.setHrFirstName("Morgan");
+        var second = job();
+        second.setVisibility("PUBLIC");
+        second.setHrName(" ");
+        second.setHrFirstName("Other");
+        second.setHrLastName("Person");
+        second.setCompanyName("Example Labs");
+        var hidden = job();
+        hidden.setVisibility("PRIVATE");
+        var legacy = job();
+        legacy.setVisibility(" ");
+        when(service.getAllJobPosts()).thenReturn(List.of(publicJob, second, hidden, legacy));
+        mvc.perform(get(PATH)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].jobTitle").isEmpty()).andExpect(jsonPath("$[0].companyName").isEmpty())
+                .andExpect(jsonPath("$[1].companyName").value("Example Labs"));
+    }
+
+    @Test
     void retrievesJobByUuid() throws Exception {
         when(service.getJobPostById(ID)).thenReturn(job());
 

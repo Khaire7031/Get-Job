@@ -51,6 +51,7 @@ class EmailServiceTest {
         job.setJobTitle("Java Engineer");
         job.setCompanyName("Example Labs");
         job.setHrEmail("recruiter@example.com");
+        job.setStatus("ACTIVE");
         job.setApplicationEmail("applications@example.com");
         pdf = Files.readAllBytes(Path.of("api-tests/email/synthetic-resume.pdf"));
         resume = new MockMultipartFile("resume", "../../resume.pdf", "application/pdf", pdf);
@@ -123,6 +124,16 @@ class EmailServiceTest {
         job.setCompanyName(" ");
         when(jobs.getJobPostById(ID)).thenReturn(job);
         reject(422);
+    }
+
+    @Test
+    void rejectsClosedAndPrivateJobsBeforeGmail() {
+        when(jobs.getJobPostById(ID)).thenReturn(job);
+        job.setStatus("CLOSED");
+        reject(404);
+        job.setStatus("ACTIVE");
+        job.setVisibility("PRIVATE");
+        reject(404);
     }
 
     @Test

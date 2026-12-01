@@ -1,9 +1,11 @@
-@baseUrl = http://localhost:3000
+@baseUrl = https://localhost:8443
+@adminToken = GET_JOB_NOW_ADMIN_ACCESS_TOKEN_PLACEHOLDER
 
 ### Create a fictional job in a disposable database (201, writes a record)
 # Replace hrEmail with a tester-controlled mailbox only for separately approved live acceptance.
 # @name createJob
 POST {{baseUrl}}/api/job-posts
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {

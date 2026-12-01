@@ -28,7 +28,8 @@ class ProductionEndpointGateTest {
         var mvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
         mvc.perform(get("/health")).andExpect(status().isOk());
-        for (String path : new String[]{"/api/job-posts", "/api/job-posts/sample", "/api/auth/me", "/api/auth/csrf", "/unknown"}) {
+        for (String path : new String[]{"/api/job-posts", "/api/job-posts/sample", "/api/admin/job-posts",
+                "/api/admin/job-posts/sample", "/api/auth/me", "/api/auth/csrf", "/unknown"}) {
             mvc.perform(get(path)).andExpect(status().isUnauthorized())
                     .andExpect(jsonPath("$.code").value("authentication_required"));
         }
