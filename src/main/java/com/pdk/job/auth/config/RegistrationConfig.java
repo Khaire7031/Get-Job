@@ -38,12 +38,21 @@ public class RegistrationConfig {
     }
 
     @Bean
+    ThreadPoolTaskExecutor passwordRecoveryExecutor() {
+        return boundedExecutor("password-recovery-");
+    }
+
+    @Bean
     ThreadPoolTaskExecutor verificationEmailExecutor() {
+        return boundedExecutor("verification-email-");
+    }
+
+    private static ThreadPoolTaskExecutor boundedExecutor(String prefix) {
         var executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(1);
         executor.setMaxPoolSize(2);
         executor.setQueueCapacity(32);
-        executor.setThreadNamePrefix("verification-email-");
+        executor.setThreadNamePrefix(prefix);
         return executor;
     }
 }

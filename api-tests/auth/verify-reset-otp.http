@@ -1,0 +1,12 @@
+@baseUrl = https://localhost:8443
+
+### Bootstrap CSRF over the same HTTPS origin and in the same cookie jar.
+# @name verifyresetotpCsrf
+GET {{baseUrl}}/api/auth/csrf
+
+### Keep the reset browser cookie. Replace the demonstration OTP with the disposable fixture code.
+POST {{baseUrl}}/api/auth/verify-reset-otp
+Content-Type: application/json
+X-CSRF-TOKEN: {{verifyresetotpCsrf.response.body.$.token}}
+
+{"email":"auth.fixture+register@example.com","otp":"000042"}

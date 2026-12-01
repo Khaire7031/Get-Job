@@ -29,6 +29,11 @@ public class VerificationEmailDelivery {
     }
 
     void afterCommit(String name, String address, VerificationChallengeService.Issued issued) {
+        afterCommit(name, address, issued, VerificationChallengeService.Purpose.EMAIL_VERIFICATION);
+    }
+
+    void afterCommit(String name, String address, VerificationChallengeService.Issued issued,
+            VerificationChallengeService.Purpose purpose) {
         if (!enabled) {
             return;
         }
@@ -36,7 +41,7 @@ public class VerificationEmailDelivery {
             @Override
             public void afterCommit() {
                 try {
-                    executor.execute(() -> send(name, address, issued));
+                    executor.execute(() -> send(name, address, issued, purpose));
                 } catch (RejectedExecutionException rejected) {
                     LOG.warn("Verification email queue is full or unavailable.");
                 }
@@ -44,9 +49,14 @@ public class VerificationEmailDelivery {
         });
     }
 
-    private void send(String name, String address, VerificationChallengeService.Issued issued) {
+    private void send(String name, String address, VerificationChallengeService.Issued issued,
+            VerificationChallengeService.Purpose purpose) {
         try {
-            sender.send(name, address, issued);
+            if (purpose == VerificationChallengeService.Purpose.PASSWORD_RESET) {
+                sender.sendPasswordReset(name, address, issued);
+            } else {
+                sender.send(name, address, issued);
+            }
         } catch (Exception failure) {
             LOG.warn("Verification email delivery could not be confirmed.");
         }

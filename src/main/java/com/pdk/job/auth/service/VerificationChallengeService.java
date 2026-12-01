@@ -55,6 +55,11 @@ public class VerificationChallengeService {
     // Internal only. The plaintext code is held briefly in memory for post-commit delivery.
     @Transactional
     public Issued issue(UUID user, Purpose purpose) {
+        return issue(user, purpose, null);
+    }
+
+    @Transactional
+    public Issued issue(UUID user, Purpose purpose, UUID previous) {
         lockUser(user);
         OffsetDateTime now = now();
         db.sql("""
@@ -63,7 +68,18 @@ public class VerificationChallengeService {
                 """).param("now", now).param("user", user).param("purpose", purpose.name()).update();
 
         UUID id = UUID.randomUUID();
-        String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
+        int number = random.nextInt(1_000_000);
+        String code = sixDigits(number);
+        if (previous != null) {
+            var prior = db.sql("""
+                    SELECT challenge_digest FROM verification_challenges
+                    WHERE id = :id AND user_id = :user AND purpose = :purpose
+                    """).param("id", previous).param("user", user).param("purpose", purpose.name())
+                    .query(byte[].class).optional();
+            if (prior.isPresent() && MessageDigest.isEqual(prior.get(), digest(previous, user, purpose, code))) {
+                code = sixDigits((number + 1 + random.nextInt(999_999)) % 1_000_000);
+            }
+        }
         Duration ttl = purpose == Purpose.EMAIL_VERIFICATION ? verificationTtl : resetTtl;
         db.sql("""
                 INSERT INTO verification_challenges
@@ -73,6 +89,10 @@ public class VerificationChallengeService {
                 .param("digest", digest(id, user, purpose, code)).param("now", now)
                 .param("expiry", now.plus(ttl)).param("attempts", maxAttempts).update();
         return new Issued(id, code, ttl);
+    }
+
+    private static String sixDigits(int number) {
+        return String.format(Locale.ROOT, "%06d", number);
     }
 
     // An invalid result is returned normally so the failed attempt can commit.

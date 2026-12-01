@@ -37,6 +37,7 @@ import static org.mockito.Mockito.*;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Timeout(60)
 class AuthPostgresIT {
+    private static final String NEW_PASSWORD = "Fictional replacement password";
     private static final String PASSWORD = "Fictional integration password";
     private final MutableClock clock = new MutableClock();
     private final ConcurrentMap<String, VerificationChallengeService.Issued> outbox = new ConcurrentHashMap<>();
@@ -51,6 +52,7 @@ class AuthPostgresIT {
     private RegistrationService registrations;
     private VerificationChallengeService challenges;
     private RefreshSessions sessions;
+    private PasswordRecovery recovery;
 
     @BeforeAll
     void setup() {
@@ -69,7 +71,7 @@ class AuthPostgresIT {
         application.getEnvironment().getPropertySources().addFirst(new MapPropertySource("auth-it", Map.of(
                 "gjn.auth.registration-enabled", "true", "gjn.auth.jwt-enabled", "true",
                 "gjn.auth.otp-hmac-key", randomKey(), "gjn.auth.jwt-signing-key", randomKey(),
-                "gjn.auth.google-sign-in-enabled", "true")));
+                "gjn.auth.google-sign-in-enabled", "true", "gjn.auth.admin-password-recovery-enabled", "true")));
         application.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance());
         application.registerBean("integrationClock", Clock.class, () -> clock, bean -> bean.setPrimary(true));
         application.registerBean(VerificationEmailDelivery.class, this::captureOnlyDelivery);
@@ -79,6 +81,7 @@ class AuthPostgresIT {
         registrations = application.getBean(RegistrationService.class);
         challenges = application.getBean(VerificationChallengeService.class);
         sessions = application.getBean(RefreshSessions.class);
+        recovery = application.getBean(PasswordRecovery.class);
     }
 
     @AfterAll
@@ -106,8 +109,25 @@ class AuthPostgresIT {
     @Test
     @Timeout(120) // This case performs two Flyway runs over the remote link.
     void freshMigrationAndUpgradeFromPopulatedV1() {
-        assertEquals(7, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
+        assertEquals(8, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
                 .query(Integer.class).single());
+        assertEquals(List.of("c:2", "f:2", "p:1", "u:2"), db.sql("""
+                SELECT contype::text || ':' || count(*) FROM pg_constraint
+                WHERE conrelid = 'password_reset_attempts'::regclass AND convalidated
+                    AND contype IN ('c', 'f', 'p', 'u')
+                GROUP BY contype ORDER BY contype
+                """).query(String.class).list());
+        assertEquals(List.of("f:1", "p:1"), db.sql("""
+                SELECT contype::text || ':' || count(*) FROM pg_constraint
+                WHERE conrelid = 'password_reset_audit'::regclass AND convalidated
+                    AND contype IN ('f', 'p')
+                GROUP BY contype ORDER BY contype
+                """).query(String.class).list());
+        assertEquals(2, db.sql("""
+                SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema()
+                    AND ((tablename = 'password_reset_attempts' AND indexname = 'ix_password_reset_attempts_expiry')
+                        OR (tablename = 'password_reset_audit' AND indexname = 'ix_password_reset_audit_user'))
+                """).query(Integer.class).single());
         String upgradeSchema = fixture.newSchema();
         fixture.create(admin, upgradeSchema);
         try (var pool = fixture.pool(upgradeSchema)) {
@@ -122,7 +142,7 @@ class AuthPostgresIT {
             latest.validate();
             assertEquals("Synthetic legacy job", upgrade.sql("SELECT job_title FROM job_posts WHERE id = :id")
                     .param("id", job).query(String.class).single());
-            assertEquals("7", latest.info().current().getVersion().getVersion());
+            assertEquals("8", latest.info().current().getVersion().getVersion());
         } finally {
             fixture.drop(admin, upgradeSchema);
         }
@@ -172,10 +192,15 @@ class AuthPostgresIT {
                     SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema()
                         AND indexname = 'ix_google_auth_attempts_expiry'
                     """).query(Integer.class).single());
-            var v7 = fixture.flyway(pool, schema, null);
+            var v7 = fixture.flyway(pool, schema, "7");
             assertEquals(1, v7.migrate().migrationsExecuted);
             v7.validate();
             assertEquals("7", v7.info().current().getVersion().getVersion());
+            var v8 = fixture.flyway(pool, schema, null);
+            assertEquals(1, v8.migrate().migrationsExecuted);
+            v8.validate();
+            assertEquals("8", v8.info().current().getVersion().getVersion());
+            assertEquals(0, upgrade.sql("SELECT count(*) FROM password_reset_attempts").query(Integer.class).single());
             assertEquals("V5 fixture job", upgrade.sql("SELECT job_title FROM job_posts WHERE id = :id")
                     .param("id", job).query(String.class).single());
             assertEquals(user, upgrade.sql("SELECT id FROM users WHERE normalized_email = :email AND role = 'CANDIDATE'")
@@ -549,6 +574,181 @@ class AuthPostgresIT {
         assertTrue(sessions.refresh(rotated.refreshToken()).isEmpty());
     }
 
+    @Test
+    void recoverySerializesDeliveryOtpVerificationAndAuthorizationConsumption() throws Exception {
+        String email = activeCandidate();
+        String browser = challenges.newRegistrationSecret();
+        String other = challenges.newRegistrationSecret();
+        race(() -> { recovery.request(email, browser, false); return true; },
+                () -> { recovery.request(email, browser, false); return true; });
+        assertEquals(1, resetChallengeCount(email));
+        var first = issued(email);
+        assertTrue(recovery.verify(email, other, first.code()).isEmpty());
+        recovery.request(email, browser, true);
+        assertEquals(first.id(), issued(email).id());
+
+        clock.advance(Duration.ofMinutes(1));
+        recovery.request(email, other, false);
+        recovery.request(email, other, true);
+        assertEquals(first.id(), issued(email).id());
+        race(() -> { recovery.request(email, browser, true); return true; },
+                () -> { recovery.request(email, browser, true); return true; });
+        assertEquals(2, resetChallengeCount(email));
+        var second = issued(email);
+        assertNotEquals(first.code(), second.code());
+        assertTrue(recovery.verify(email, browser, first.code()).isEmpty());
+        assertEquals(1, db.sql("SELECT attempt_count FROM verification_challenges WHERE id = :id")
+                .param("id", second.id()).query(Integer.class).single());
+
+        var results = race(() -> recovery.verify(email, browser, second.code()),
+                () -> recovery.verify(email, browser, second.code()));
+        assertTrue(results.get(0).isPresent() ^ results.get(1).isPresent());
+        String grant = results.get(0).orElseGet(() -> results.get(1).orElseThrow()).secret();
+        clock.advance(Duration.ofMinutes(1));
+        recovery.request(email, other, false);
+        recovery.request(email, browser, true);
+        assertEquals(2, resetChallengeCount(email));
+        assertEquals(PasswordRecovery.Result.INVALID, recovery.reset(other, grant, NEW_PASSWORD));
+        assertEquals(PasswordRecovery.Result.REUSED_PASSWORD, recovery.reset(browser, grant, PASSWORD));
+        var resets = race(() -> recovery.reset(browser, grant, NEW_PASSWORD),
+                () -> recovery.reset(browser, grant, NEW_PASSWORD));
+        assertEquals(1, resets.stream().filter(PasswordRecovery.Result.SUCCESS::equals).count());
+        assertEquals(PasswordRecovery.Result.INVALID, recovery.reset(browser, grant, NEW_PASSWORD));
+        assertTrue(passwordHash(email).startsWith("{argon2id-v1}$argon2id$"));
+    }
+
+    @Test
+    void recoveryRevokesExistingAndRacingPasswordSessions() throws Exception {
+        var old = activatedSession();
+        String email = old.user().email();
+        String browser = challenges.newRegistrationSecret();
+        String grant = resetGrant(email, browser);
+        var results = race(() -> recovery.reset(browser, grant, NEW_PASSWORD) == PasswordRecovery.Result.SUCCESS,
+                () -> sessions.login(email, PASSWORD).isPresent());
+        assertTrue(results.get(0));
+        assertEquals(0, db.sql("SELECT count(*) FROM refresh_sessions WHERE user_id = :user AND revoked_at IS NULL")
+                .param("user", old.user().id()).query(Integer.class).single());
+        assertTrue(sessions.currentUser(old.user().id(), family(old)).isEmpty());
+        assertTrue(sessions.refresh(old.refreshToken()).isEmpty());
+        assertTrue(sessions.login(email, PASSWORD).isEmpty());
+        assertEquals(old.user().id(), sessions.login(email, NEW_PASSWORD).orElseThrow().user().id());
+    }
+
+    @Test
+    void recoveryRevokesAnyDescendantCreatedByRacingRefresh() throws Exception {
+        var old = activatedSession();
+        String browser = challenges.newRegistrationSecret();
+        String grant = resetGrant(old.user().email(), browser);
+        var results = AuthPostgresIT.<Object>race(() -> recovery.reset(browser, grant, NEW_PASSWORD),
+                () -> sessions.refresh(old.refreshToken()));
+        assertEquals(PasswordRecovery.Result.SUCCESS, results.get(0));
+        assertEquals(0, db.sql("SELECT count(*) FROM refresh_tokens WHERE session_id = :family AND revoked_at IS NULL")
+                .param("family", family(old)).query(Integer.class).single());
+        assertTrue(sessions.refresh(old.refreshToken()).isEmpty());
+        assertTrue(sessions.currentUser(old.user().id(), family(old)).isEmpty());
+    }
+
+    @Test
+    void administratorRecoveryRollsBackWhenAuditFailsAndPreservesGoogleIdentity() {
+        var initial = activatedSession();
+        String email = initial.user().email();
+        UUID user = initial.user().id();
+        var accounts = application.getBean(GoogleAccounts.class);
+        var identity = google(email, UUID.randomUUID().toString());
+        accounts.link(initial.user(), identity, PASSWORD, false);
+        db.sql("UPDATE users SET role = 'ADMIN' WHERE id = :user").param("user", user).update();
+        var existing = sessions.login(email, PASSWORD).orElseThrow();
+        String browser = challenges.newRegistrationSecret();
+        String grant = resetGrant(email, browser);
+        String original = passwordHash(email);
+        var tx = new TransactionTemplate(application.getBean(JpaTransactionManager.class));
+        assertThrows(DataIntegrityViolationException.class, () -> tx.executeWithoutResult(status -> {
+            db.sql("CREATE TEMP TABLE password_reset_audit (LIKE " + schema
+                    + ".password_reset_audit INCLUDING ALL, CHECK (false)) ON COMMIT DROP").update();
+            recovery.reset(browser, grant, NEW_PASSWORD);
+        }));
+        assertEquals(original, passwordHash(email));
+        assertTrue(sessions.currentUser(user, family(existing)).isPresent());
+
+        assertEquals(PasswordRecovery.Result.SUCCESS, recovery.reset(browser, grant, NEW_PASSWORD));
+        assertTrue(sessions.currentUser(user, family(existing)).isEmpty());
+        assertEquals("ADMIN", accounts.signIn(identity, false).user().role());
+        assertEquals(user, accounts.owner(identity.subject()).orElseThrow());
+        assertEquals(1, db.sql("SELECT count(*) FROM password_reset_audit WHERE user_id = :user")
+                .param("user", user).query(Integer.class).single());
+    }
+
+    @Test
+    void recoveryExcludesIneligibleAccountsAndDeniesExpiredProofs() {
+        String browser = challenges.newRegistrationSecret();
+        String pending = email();
+        register(pending, browser);
+        String disabled = activeCandidate();
+        db.sql("UPDATE users SET status = 'DISABLED' WHERE normalized_email = :email").param("email", disabled).update();
+        String googleOnly = email();
+        application.getBean(GoogleAccounts.class).signIn(google(googleOnly, UUID.randomUUID().toString()), false);
+        for (String email : List.of(pending, disabled, googleOnly, email())) {
+            recovery.request(email, browser, false);
+            assertEquals(0, resetChallengeCount(email));
+        }
+
+        String active = activeCandidate();
+        recovery.request(active, browser, false);
+        clock.advance(Duration.ofMinutes(10));
+        assertTrue(recovery.verify(active, browser, issued(active).code()).isEmpty());
+        String grant = resetGrant(active, browser);
+        clock.advance(Duration.ofMinutes(5));
+        assertEquals(PasswordRecovery.Result.INVALID, recovery.reset(browser, grant, NEW_PASSWORD));
+        String fresh = resetGrant(active, browser);
+        db.sql("UPDATE users SET status = 'DISABLED' WHERE normalized_email = :email").param("email", active).update();
+        assertEquals(PasswordRecovery.Result.INVALID, recovery.reset(browser, fresh, NEW_PASSWORD));
+    }
+
+    @Test
+    @Timeout(120) // The remote quota scenario took 99 seconds in the full run.
+    void recoveryEnforcesRollingDeliveryAndPersistentVerificationLimits() {
+        String email = activeCandidate();
+        String browser = challenges.newRegistrationSecret();
+        recovery.request(email, browser, false);
+        var limiter = application.getBean(AuthRateLimiter.class);
+        for (int delivery = 0; delivery < 5; delivery++) {
+            String correct = issued(email).code();
+            String wrong = "000000".equals(correct) ? "000001" : "000000";
+            for (int hit = 0; hit < 5; hit++) {
+                if (limiter.allowEmail(AuthRateLimiter.Action.RESET_VERIFY, email)) {
+                    assertTrue(recovery.verify(email, browser, wrong).isEmpty());
+                }
+            }
+            if (delivery < 4) {
+                assertTrue(recovery.verify(email, browser, correct).isEmpty());
+            }
+            clock.advance(Duration.ofMinutes(1));
+            recovery.request(email, browser, true);
+        }
+        assertEquals(5, resetChallengeCount(email));
+        assertFalse(limiter.allowEmail(AuthRateLimiter.Action.RESET_VERIFY, email));
+        for (int hit = 0; hit < 60; hit++) {
+            assertTrue(limiter.allowIp("192.0.2.77"));
+        }
+        assertFalse(limiter.allowIp("192.0.2.77"));
+        clock.advance(Duration.ofHours(1));
+        recovery.request(email, browser, false);
+        assertEquals(6, resetChallengeCount(email));
+        assertTrue(limiter.allowEmail(AuthRateLimiter.Action.RESET_VERIFY, email));
+    }
+
+    private String resetGrant(String email, String browser) {
+        recovery.request(email, browser, false);
+        return recovery.verify(email, browser, issued(email).code()).orElseThrow().secret();
+    }
+
+    private int resetChallengeCount(String email) {
+        return db.sql("""
+                SELECT count(*) FROM verification_challenges c JOIN users u ON u.id = c.user_id
+                WHERE u.normalized_email = :email AND c.purpose = 'PASSWORD_RESET'
+                """).param("email", email).query(Integer.class).single();
+    }
+
     private UUID family(RefreshSessions.Grant grant) {
         return UUID.fromString(application.getBean(JwtTokens.class).decoder().decode(grant.accessToken())
                 .getClaimAsString("sid"));
@@ -582,6 +782,10 @@ class AuthPostgresIT {
                 outbox.put(args.getArgument(1), args.getArgument(2));
                 return null;
             }).when(sink).send(anyString(), anyString(), any());
+            doAnswer(args -> {
+                outbox.put(args.getArgument(1), args.getArgument(2));
+                return null;
+            }).when(sink).sendPasswordReset(anyString(), anyString(), any());
         } catch (Exception failure) {
             throw new IllegalStateException("Cannot configure fake email capture.", failure);
         }
@@ -614,7 +818,7 @@ class AuthPostgresIT {
     @EnableTransactionManagement
     @EnableJpaRepositories(basePackageClasses = UserRepository.class)
     @Import({RegistrationConfig.class, VerificationChallengeService.class, RegistrationService.class,
-            JwtTokens.class, RefreshSessions.class, GoogleAccounts.class, GoogleAttempts.class})
+            JwtTokens.class, RefreshSessions.class, GoogleAccounts.class, GoogleAttempts.class, PasswordRecovery.class, AuthRateLimiter.class})
     static class DatabaseConfig {
         @Bean JdbcClient jdbcClient(DataSource dataSource) {
             return JdbcClient.create(dataSource);

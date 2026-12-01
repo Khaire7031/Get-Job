@@ -59,6 +59,29 @@ class VerificationChallengeServiceTest {
     }
 
     @Test
+    void resetReplacementCannotReissueTheImmediatelyPreviousCode() {
+        var service = service();
+        bindUserAndStatements();
+        when(random.nextInt(1_000_000)).thenReturn(42);
+        assertEquals("000042", service.issue(user, PASSWORD_RESET).code());
+        var capture = ArgumentCaptor.forClass(byte[].class);
+        var id = ArgumentCaptor.forClass(UUID.class);
+        verify(insert).param(eq("digest"), capture.capture());
+        verify(insert).param(eq("id"), id.capture());
+
+        var old = statement();
+        JdbcClient.MappedQuerySpec<byte[]> oldDigest = mock();
+        when(db.sql(startsWith("SELECT challenge_digest FROM"))).thenReturn(old);
+        when(old.query(byte[].class)).thenReturn(oldDigest);
+        when(oldDigest.optional()).thenReturn(Optional.of(capture.getValue()));
+        assertEquals("000043", service.issue(user, PASSWORD_RESET, id.getValue()).code());
+        verify(old).param("purpose", "PASSWORD_RESET");
+        when(oldDigest.optional()).thenReturn(Optional.empty(), Optional.of(new byte[32]));
+        assertEquals("000042", service.issue(user, PASSWORD_RESET, id.getValue()).code());
+        assertEquals("000042", service.issue(user, PASSWORD_RESET, id.getValue()).code());
+    }
+
+    @Test
     void rejectsExpiredExhaustedAndMissingChallenges() throws Exception {
         var service = service();
         bindUserAndStatements();

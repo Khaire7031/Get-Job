@@ -183,6 +183,18 @@ public class RefreshSessions {
                 .param("now", now).param("id", session).update();
     }
 
+    // The caller holds the user lock. Wait for refreshes before taking the token-update snapshot.
+    void revokeForPasswordReset(UUID user, OffsetDateTime now) {
+        db.sql("""
+                UPDATE refresh_sessions SET revoked_at = :now, revocation_reason = 'PASSWORD_RESET'
+                WHERE user_id = :user AND revoked_at IS NULL
+                """).param("user", user).param("now", now).update();
+        db.sql("""
+                UPDATE refresh_tokens SET revoked_at = :now
+                WHERE revoked_at IS NULL AND session_id IN (SELECT id FROM refresh_sessions WHERE user_id = :user)
+                """).param("user", user).param("now", now).update();
+    }
+
     private static byte[] digest(String credential) {
         if (credential == null || !credential.matches("[A-Za-z0-9_-]{43}")) {
             return null;

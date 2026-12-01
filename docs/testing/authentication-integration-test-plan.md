@@ -416,3 +416,40 @@ acceptance. Stop Caddy and the disposable backend, remove that specific trust
 entry, confirm removal, clear process credentials and remove temporary
 private material. Keep the disposable Neon branch for the next acceptance
 run. Production remains fail-closed and its Neon Protected flag is off.
+
+### GJN-AUTH-007 password recovery
+
+The normal offline Maven build compiles these disposable PostgreSQL
+scenarios without running them. The existing guarded integration launcher
+and private marker remain the owner-approved path for a subsequent run.
+
+| Prepared scenario | Assertions |
+| --- | --- |
+| Fresh V8 and populated V7 upgrade | V8 creates empty recovery storage while preserving the legacy job, user and identity. |
+| Concurrent issuance, resend, OTP verification and reset | One challenge per issuance, old code and wrong browser rejected, persisted failed guess, one authorization and one password update. |
+| Reset versus old-password login | No surviving old-password session, new password accepted for original account. |
+| Reset versus refresh rotation | No surviving family or descendant token, current-session validation denies use. |
+| Administrator audit rollback and identity retention | A rejected audit insert rolls back password, proof and session changes. Retry preserves Google link and admin role. |
+| Eligibility and expiry | Pending, disabled, unknown and Google-only accounts receive no reset challenge. Expired OTP and authorization and mid-flow disablement deny completion. |
+| Persistent rate limits | Per-challenge attempt exhaustion, account counter across replacements, per-IP cap, rolling delivery limit and expiry. |
+
+
+#### Owner-approved execution on 1 December 2026
+
+The initial run passed isolation preflight and executed all 24 scenarios.
+It passed 16, with zero assertion failures, eight errors, and zero skips.
+Connection interruption affected seven cases. The 60-second quota case
+timed out and reported 99 seconds of elapsed runtime. A read-only check
+confirmed teardown left zero generated fixture schemas.
+
+The focused run passed all nine cases with zero failures, errors, or skips.
+The eight affected cases passed, including administrator audit rollback
+and cumulative quotas. The fresh migration case also passed its added
+V8 catalog checks for validated constraints, foreign keys, and named
+indexes. The quota fixture uses a 120-second deadline based on the initial
+run. The populated migration test retains its 180-second deadline.
+All 24 distinct scenarios passed across the two executions. Final
+read-only inventory found zero generated fixture schemas. The launcher
+cleared process-local credentials, and the private marker remains in use.
+
+[Execution and security review evidence](../codex-evidence/GJN-AUTH-007.md#owner-approved-neon-verification)

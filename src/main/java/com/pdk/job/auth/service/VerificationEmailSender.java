@@ -43,18 +43,40 @@ public class VerificationEmailSender {
     }
 
     void send(String name, String address, VerificationChallengeService.Issued issued) throws Exception {
+        send(name, address, issued, false);
+    }
+
+    void sendPasswordReset(String name, String address, VerificationChallengeService.Issued issued) throws Exception {
+        send(name, address, issued, true);
+    }
+
+    private void send(String name, String address, VerificationChallengeService.Issued issued, boolean reset)
+            throws Exception {
         if (clientId.isBlank() || clientSecret.isBlank() || refreshToken.isBlank()) {
             throw new IllegalStateException("Verification email configuration is unavailable.");
         }
         MimeMessage mail = new MimeMessage(Session.getInstance(new Properties()));
         mail.setFrom(new InternetAddress(new InternetAddress(sender, true).getAddress(), "Get Job Now", UTF8));
         mail.setRecipient(jakarta.mail.Message.RecipientType.TO, new InternetAddress(address, true));
-        mail.setSubject(SUBJECT, UTF8);
+        mail.setSubject(reset ? "Reset your password \u2013 Get Job Now" : SUBJECT, UTF8);
 
         long seconds = issued.validity().toSeconds();
         String validity = seconds % 60 == 0 ? quantity(seconds / 60, "minute") : quantity(seconds, "second");
         MimeBodyPart plain = new MimeBodyPart();
-        plain.setText("""
+        plain.setText(reset ? """
+                Hello %s,
+
+                We received a request to reset your Get Job Now password.
+
+                Your password reset verification code is: %s
+
+                This code is valid for %s.
+                If you did not request a password reset, you can safely ignore this email.
+                Never share this verification code with anyone.
+
+                Best regards,
+                Get Job Now
+                """.formatted(name, issued.code(), validity) : """
                 Hi %s,
 
                 Welcome to Get Job Now! Use the verification code below to complete your registration.
@@ -71,10 +93,10 @@ public class VerificationEmailSender {
                 Best regards,
                 Team Get Job Now
                 """.formatted(name, issued.code(), validity, issued.id()), UTF8);
-        var template = new ClassPathResource("templates/verification-email.html");
+        var template = new ClassPathResource(reset ? "templates/password-reset-email.html" : "templates/verification-email.html");
         MimeBodyPart html = new MimeBodyPart();
         html.setText(template.getContentAsString(StandardCharsets.UTF_8).formatted(
-                LOGO_CID, HtmlUtils.htmlEscape(name), issued.code(), validity, issued.id()), UTF8, "html");
+                LOGO_CID, HtmlUtils.htmlEscape(name), HtmlUtils.htmlEscape(issued.code()), HtmlUtils.htmlEscape(validity), issued.id()), UTF8, "html");
 
         MimeBodyPart logo = new MimeBodyPart();
         var bytes = new ClassPathResource("photos/Get Job Now Logo.jpg").getContentAsByteArray();

@@ -99,3 +99,20 @@ candidate email and the synthetic resume. Then run the anonymous, role and
 email mismatch negatives in `auth/authorization.http`. Bearer-only job and
 application routes do not require the CSRF cookie. Login, refresh, logout and
 Google flows still use their existing CSRF contracts.
+
+### Password recovery fixtures
+
+Use an isolated development instance with registration and JWT enabled, HTTPS
+on the same origin for every request, and a single cookie jar. Run
+[forgot-password.http](auth/forgot-password.http), optionally
+[resend-reset-otp.http](auth/resend-reset-otp.http) after the cooldown, then
+[verify-reset-otp.http](auth/verify-reset-otp.http) and
+[reset-password.http](auth/reset-password.http). Each file bootstraps CSRF
+through GET /api/auth/csrf. Send the returned X-CSRF-TOKEN alongside the
+CSRF cookie. Allow the HTTP client to retain the Secure and HttpOnly reset
+cookies and enforce their paths. Use a separate jar for missing-cookie cases
+in [negative-tests.http](auth/negative-tests.http).
+
+HTTP 202 acknowledges the request generically. Use the code captured by a
+disposable fixture with mocked delivery. The example OTP is for demonstration.
+After HTTP 200 on reset, sign in again with the new fixture password.

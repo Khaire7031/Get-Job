@@ -182,3 +182,12 @@ Future password reset requests return a generic response and use a separate `PAS
 The filters do not create servlet sessions or offer HTML or HTTP Basic login.
 Production cannot enable development routes by setting the flags.
 [Detailed authorization contract](authorization-architecture.md)
+
+### Password recovery
+
+Password-enabled accounts can recover from the same HTTPS browser in the
+opt-in development JWT security chain. Recovery verifies a dedicated OTP,
+issues a single-use authorization, changes the Argon2id password and
+revokes all sessions. Production remains health-only, and administrator
+recovery requires explicit development opt-in. See
+[password recovery architecture](password-recovery-architecture.md).

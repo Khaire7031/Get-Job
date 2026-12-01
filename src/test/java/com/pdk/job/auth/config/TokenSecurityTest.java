@@ -9,7 +9,18 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import java.util.concurrent.Executor;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
+
 import com.pdk.job.auth.controller.TokenController;
+import com.pdk.job.auth.controller.PasswordRecoveryController;
+import com.pdk.job.auth.service.PasswordRecovery;
+import com.pdk.job.auth.service.VerificationChallengeService;
 import com.pdk.job.auth.dto.AuthenticatedUser;
 import com.pdk.job.auth.service.AuthRateLimiter;
 import com.pdk.job.auth.service.JwtTokens;
@@ -39,6 +50,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -57,11 +70,13 @@ class TokenSecurityTest {
     @Autowired private JwtTokens jwt;
     @Autowired private JobPostService jobs;
     @Autowired private EmailService email;
+    @Autowired private PasswordRecovery recovery;
+    @Autowired private VerificationChallengeService challenges;
     private MockMvc mvc;
 
     @BeforeEach
     void setup() {
-        reset(sessions, limits, jobs, email);
+        reset(sessions, limits, jobs, email, recovery, challenges);
         when(limits.allowIp(anyString())).thenReturn(true);
         when(limits.allowEmail(any(), anyString())).thenReturn(true);
         mvc = MockMvcBuilders.webAppContextSetup(context)
@@ -265,6 +280,155 @@ class TokenSecurityTest {
                 .andExpect(content().string(not(containsString("private storage details"))));
     }
 
+    @Test
+    void recoveryRequiresCsrfAndRejectsCrossOriginRequests() throws Exception {
+        String[] endpoints = {"forgot-password", "resend-reset-otp", "verify-reset-otp", "reset-password"};
+        for (String endpoint : endpoints) {
+            mvc.perform(post("/api/auth/" + endpoint).secure(true))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("csrf_invalid"));
+            mvc.perform(options("/api/auth/" + endpoint).secure(true).header("Origin", "https://other.example")
+                            .header("Access-Control-Request-Method", "POST"))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(recovery);
+    }
+
+    @Test
+    void startsRecoveryWithoutDisclosingEligibilityAndKeepsBrowserBindingOnResend() throws Exception {
+        var csrf = csrf();
+        String browserSecret = "c".repeat(43);
+        when(challenges.newRegistrationSecret()).thenReturn(browserSecret);
+        var first = mvc.perform(recoveryPost("forgot-password", csrf,
+                        "{\"email\":\" Candidate@EXAMPLE.COM \"}"))
+                .andExpect(status().isAccepted()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(cookie().httpOnly("__Host-gjn-reset-browser", true))
+                .andExpect(cookie().secure("__Host-gjn-reset-browser", true)).andReturn().getResponse();
+        Cookie browser = first.getCookie("__Host-gjn-reset-browser");
+        mvc.perform(recoveryPost("resend-reset-otp", csrf, "{\"email\":\"candidate@example.com\"}")
+                        .cookie(browser)).andExpect(status().isAccepted())
+                .andExpect(content().string(first.getContentAsString()))
+                .andExpect(cookie().value("__Host-gjn-reset-browser", browserSecret));
+        when(limits.allowEmail(AuthRateLimiter.Action.RESET_DELIVERY, "unknown@example.com")).thenReturn(false);
+        mvc.perform(recoveryPost("forgot-password", csrf, "{\"email\":\"unknown@example.com\"}"))
+                .andExpect(status().isAccepted()).andExpect(content().string(first.getContentAsString()));
+        verify(recovery).request(EMAIL, browserSecret, false);
+        verify(recovery).request(EMAIL, browserSecret, true);
+        verifyNoMoreInteractions(recovery);
+    }
+
+    @Test
+    void verificationAndResetUseDedicatedCookiesWithoutStartingASession() throws Exception {
+        var csrf = csrf();
+        var browser = new Cookie("__Host-gjn-reset-browser", "c".repeat(43));
+        var grant = new Cookie("__Secure-gjn-reset-authorization", "d".repeat(43));
+        when(recovery.verify(EMAIL, browser.getValue(), "000042"))
+                .thenReturn(Optional.of(new PasswordRecovery.Authorization(grant.getValue(), Duration.ofMinutes(5))));
+        String verifyBody = "{\"email\":\"candidate@example.com\",\"otp\":\"000042\"}";
+        mvc.perform(recoveryPost("verify-reset-otp", csrf, verifyBody))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(recoveryPost("verify-reset-otp", csrf, verifyBody).cookie(browser))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(cookie().value(grant.getName(), grant.getValue()))
+                .andExpect(cookie().httpOnly(grant.getName(), true))
+                .andExpect(cookie().secure(grant.getName(), true))
+                .andExpect(cookie().maxAge(grant.getName(), 300))
+                .andExpect(cookie().path(grant.getName(), "/api/auth/reset-password"))
+                .andExpect(header().string("Set-Cookie", containsString("SameSite=Strict")))
+                .andExpect(content().string(not(containsString(grant.getValue()))));
+
+        String password = "Fictional New Password";
+        String resetBody = "{\"newPassword\":\"" + password + "\"}";
+        mvc.perform(recoveryPost("reset-password", csrf, resetBody).cookie(browser))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(recoveryPost("reset-password", csrf, "{\"newPassword\":\"short\"}").cookie(browser, grant))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_password"));
+        when(recovery.reset(browser.getValue(), grant.getValue(), password)).thenReturn(
+                PasswordRecovery.Result.REUSED_PASSWORD, PasswordRecovery.Result.SUCCESS, PasswordRecovery.Result.INVALID);
+        mvc.perform(recoveryPost("reset-password", csrf, resetBody).cookie(browser, grant))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("password_reused"));
+        mvc.perform(recoveryPost("reset-password", csrf, resetBody).cookie(browser, grant))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.message").value("Password reset complete. Sign in again."))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(cookie().maxAge(browser.getName(), 0)).andExpect(cookie().maxAge(grant.getName(), 0));
+        mvc.perform(recoveryPost("reset-password", csrf, resetBody).cookie(browser, grant))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
+    void rejectsMalformedRecoveryRequestsAndKeepsThrottledRequestsGeneric() throws Exception {
+        var csrf = csrf();
+        var browser = new Cookie("__Host-gjn-reset-browser", "x".repeat(43));
+        var wrongBrowser = new Cookie(browser.getName(), "short");
+        String address = "{\"email\":\"candidate@example.com\"}";
+        String proof = "{\"email\":\"candidate@example.com\",\"otp\":\"000042\"}";
+        mvc.perform(recoveryPost("forgot-password", csrf, "[]"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_request"));
+        mvc.perform(recoveryPost("forgot-password", csrf, "{\"email\":\"candidate@example.com\",\"role\":\"ADMIN\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_request"));
+        mvc.perform(recoveryPost("verify-reset-otp", csrf, "{\"email\":\"candidate@example.com\",\"otp\":123456}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_otp"));
+        mvc.perform(recoveryPost("resend-reset-otp", csrf, address).cookie(wrongBrowser))
+                .andExpect(status().isAccepted()).andExpect(header().doesNotExist("Set-Cookie"));
+        when(limits.allowEmail(AuthRateLimiter.Action.RESET_VERIFY, EMAIL)).thenReturn(false);
+        mvc.perform(recoveryPost("verify-reset-otp", csrf, proof).cookie(browser))
+                .andExpect(status().isUnauthorized());
+        when(limits.allowIp(anyString())).thenReturn(false);
+        mvc.perform(recoveryPost("forgot-password", csrf, address).cookie(browser))
+                .andExpect(status().isAccepted()).andExpect(cookie().value(browser.getName(), browser.getValue()));
+        mvc.perform(recoveryPost("verify-reset-otp", csrf, proof).cookie(browser))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(recoveryPost("reset-password", csrf, "{\"newPassword\":\"Fictional New Password\"}").cookie(browser))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(recovery);
+    }
+
+    @Test
+    void recoveryWorkerFailureKeepsResponseGenericWhileProofStorageFailureIsSanitized() throws Exception {
+        var csrf = csrf();
+        var browser = new Cookie("__Host-gjn-reset-browser", "x".repeat(43));
+        doThrow(new IllegalStateException("private failure")).when(recovery).request(EMAIL, browser.getValue(), false);
+        mvc.perform(recoveryPost("forgot-password", csrf, "{\"email\":\"candidate@example.com\"}").cookie(browser))
+                .andExpect(status().isAccepted()).andExpect(content().string(not(containsString("private failure"))));
+        when(recovery.verify(EMAIL, browser.getValue(), "000042")).thenThrow(new IllegalStateException("private failure"));
+        mvc.perform(recoveryPost("verify-reset-otp", csrf,
+                        "{\"email\":\"candidate@example.com\",\"otp\":\"000042\"}").cookie(browser))
+                .andExpect(status().isServiceUnavailable()).andExpect(content().string(not(containsString("private failure"))));
+    }
+
+    @Test
+    void mvcDebugLogsRedactRecoveryCredentials() throws Exception {
+        var logger = (Logger) LoggerFactory.getLogger(
+                "org.springframework.web.servlet.mvc.method.annotation.RequestResponseBodyMethodProcessor");
+        var previous = logger.getLevel();
+        var capture = new ListAppender<ILoggingEvent>();
+        capture.start();
+        logger.addAppender(capture);
+        logger.setLevel(Level.DEBUG);
+        try {
+            var csrf = csrf();
+            mvc.perform(recoveryPost("verify-reset-otp", csrf,
+                            "{\"email\":\"candidate@example.com\",\"otp\":\"023584\"}"))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(recoveryPost("reset-password", csrf,
+                            "{\"newPassword\":\"Fictional debug-test password\"}"))
+                    .andExpect(status().isUnauthorized());
+            var messages = capture.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+            assertTrue(messages.stream().anyMatch(line -> line.contains("AuthRequestBody[redacted]")));
+            assertFalse(messages.stream().anyMatch(line -> line.contains("023584") || line.contains("debug-test")));
+        } finally {
+            logger.detachAppender(capture);
+            logger.setLevel(previous);
+            capture.stop();
+        }
+    }
+
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder recoveryPost(
+            String path, Bootstrap csrf, String body) {
+        return post("/api/auth/" + path).secure(true).contentType("application/json").content(body)
+                .cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.header());
+    }
+
     private Bootstrap csrf() throws Exception {
         var result = mvc.perform(get("/api/auth/csrf").secure(true)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.headerName").value("X-CSRF-TOKEN")).andReturn().getResponse();
@@ -285,9 +449,12 @@ class TokenSecurityTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({ApiSecurityConfig.class, TokenController.class, ApiExceptionHandler.class, JobPostController.class, EmailController.class})
+    @Import({ApiSecurityConfig.class, TokenController.class, PasswordRecoveryController.class, ApiExceptionHandler.class, JobPostController.class, EmailController.class})
     static class Web {
         @Bean RefreshSessions refreshSessions() { return mock(RefreshSessions.class); }
+        @Bean PasswordRecovery passwordRecovery() { return mock(PasswordRecovery.class); }
+        @Bean VerificationChallengeService verificationChallengeService() { return mock(VerificationChallengeService.class); }
+        @Bean Executor passwordRecoveryExecutor() { return Runnable::run; }
         @Bean AuthRateLimiter authRateLimiter() { return mock(AuthRateLimiter.class); }
         @Bean JobPostService jobPostService() { return mock(JobPostService.class); }
         @Bean EmailService emailService() { return mock(EmailService.class); }

@@ -94,3 +94,27 @@ Content-Type: application/json
 POST {{baseUrl}}/api/auth/google/link/attempt
 Origin: {{baseUrl}}
 X-CSRF-TOKEN: {{invalidLoginCsrf.response.body.$.token}}
+
+### Reset without CSRF (403 csrf_invalid)
+POST {{baseUrl}}/api/auth/reset-password
+Content-Type: application/json
+
+{"newPassword":"Fictional-Replacement-Password-2026"}
+
+### Get CSRF in a fresh cookie jar without a reset browser or authorization cookie.
+# @name negativeResetCsrf
+GET {{baseUrl}}/api/auth/csrf
+
+### Missing reset proof (401 invalid_reset_proof)
+POST {{baseUrl}}/api/auth/reset-password
+Content-Type: application/json
+X-CSRF-TOKEN: {{negativeResetCsrf.response.body.$.token}}
+
+{"newPassword":"Fictional-Replacement-Password-2026"}
+
+### Malformed OTP (400 invalid_otp)
+POST {{baseUrl}}/api/auth/verify-reset-otp
+Content-Type: application/json
+X-CSRF-TOKEN: {{negativeResetCsrf.response.body.$.token}}
+
+{"email":"auth.fixture+register@example.com","otp":"abc123"}

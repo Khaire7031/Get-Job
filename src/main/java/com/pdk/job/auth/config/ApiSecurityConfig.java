@@ -102,6 +102,8 @@ public class ApiSecurityConfig {
             var apply = paths.matcher(HttpMethod.POST, "/email/send");
             var adminJobs = paths.matcher("/api/admin/job-posts/**");
             http.securityMatcher(new org.springframework.security.web.util.matcher.OrRequestMatcher(
+                            paths.matcher("/api/auth/forgot-password"), paths.matcher("/api/auth/resend-reset-otp"),
+                            paths.matcher("/api/auth/verify-reset-otp"), paths.matcher("/api/auth/reset-password"),
                             paths.matcher("/api/auth/login"), paths.matcher("/api/auth/refresh"),
                             paths.matcher("/api/auth/logout"), paths.matcher("/api/auth/me"),
                             paths.matcher("/api/auth/csrf"), paths.matcher("/api/auth/google"),
@@ -126,6 +128,8 @@ public class ApiSecurityConfig {
                         }
                         routes.requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
                                 .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
+                                .requestMatchers(HttpMethod.POST, "/api/auth/forgot-password", "/api/auth/resend-reset-otp",
+                                        "/api/auth/verify-reset-otp", "/api/auth/reset-password").permitAll()
                                 .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
                                 .requestMatchers(createJob).hasRole("ADMIN")
                                 .requestMatchers(apply).hasRole("CANDIDATE")

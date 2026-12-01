@@ -43,7 +43,11 @@ public record RegistrationRequest(String fullName, String email, String password
     }
 
     public static String password(JsonNode body, int minPasswordLength) {
-        String password = string(body, "password");
+        return password(body, "password", minPasswordLength);
+    }
+
+    public static String password(JsonNode body, String field, int minPasswordLength) {
+        String password = string(body, field);
         int length = password.codePointCount(0, password.length());
         if (length < minPasswordLength || length > 128 || password.isBlank() || unsafe(password)
                 || password.getBytes(StandardCharsets.UTF_8).length > 512) {

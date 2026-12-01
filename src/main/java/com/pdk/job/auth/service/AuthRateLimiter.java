@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 @Service
 @RegistrationEnabled
 public class AuthRateLimiter {
-    public enum Action { REGISTER, RESEND, VERIFY, LOGIN, GOOGLE_LINK, GOOGLE_MAILBOX }
+    public enum Action { REGISTER, RESEND, VERIFY, LOGIN, GOOGLE_LINK, GOOGLE_MAILBOX, RESET_DELIVERY, RESET_VERIFY }
 
     private final JdbcClient db;
     private final Clock clock;

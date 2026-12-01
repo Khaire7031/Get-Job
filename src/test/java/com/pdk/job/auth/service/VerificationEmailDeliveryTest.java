@@ -40,6 +40,22 @@ class VerificationEmailDeliveryTest {
     }
 
     @Test
+    void dispatchesResetTemplateOnlyAfterCommit() throws Exception {
+        var delivery = new VerificationEmailDelivery(sender, Runnable::run, true);
+        doAnswer(invocation -> {
+            assertTrue(transactions.committed);
+            return null;
+        }).when(sender).sendPasswordReset("Candidate", "candidate@example.com", issued);
+        template.executeWithoutResult(status -> {
+            delivery.afterCommit("Candidate", "candidate@example.com", issued,
+                    VerificationChallengeService.Purpose.PASSWORD_RESET);
+            verifyNoInteractions(sender);
+        });
+        verify(sender).sendPasswordReset("Candidate", "candidate@example.com", issued);
+        verifyNoMoreInteractions(sender);
+    }
+
+    @Test
     void skipsDispatchOnRollbackAndWhenDeliveryIsDisabled() {
         var delivery = new VerificationEmailDelivery(sender, Runnable::run, true);
         assertThrows(IllegalStateException.class, () -> template.executeWithoutResult(status -> {

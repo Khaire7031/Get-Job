@@ -275,9 +275,24 @@ See the [auth architecture](docs/03-design/authentication-architecture.md),
 [offline transactional email preview](docs/previews/verification-email-preview.html).
 Production startup Flyway safeguards are unchanged.
 
+## Password recovery (controlled development only)
+
+Use same-origin HTTPS and the authentication CSRF token for forgot password,
+OTP resend, OTP verification, and password reset. The six-digit code expires
+after ten minutes by default. Verification issues a five-minute, browser-bound
+authorization. A successful reset revokes existing sessions and requires
+sign-in with the new password. Active, verified accounts need an existing
+password to qualify. Google-only accounts continue to use Google Sign-In.
+Administrator recovery defaults off and can be enabled only in development.
+Production remains health-only, and live OTP delivery defaults off.
+
+[Recovery architecture](docs/03-design/password-recovery-architecture.md) |
+[API fixtures](api-tests/README.md#password-recovery-fixtures) |
+[Verification evidence](docs/codex-evidence/GJN-AUTH-007.md)
+
 ## JWT login and refresh (controlled development only)
 
-Apply the current Flyway migrations through V7 to an approved disposable PostgreSQL database. Enable `GJN_AUTH_JWT_ENABLED=true` as well
+Apply the current Flyway migrations through V8 to an approved disposable PostgreSQL database. Enable `GJN_AUTH_JWT_ENABLED=true` as well
 as registration. Set `GJN_AUTH_JWT_SIGNING_KEY` to at least 32 independently
 generated random bytes encoded as standard Base64. Keep this key separate
 from the OTP key. Keep live OTP delivery off. Serve the API and browser

@@ -89,3 +89,18 @@ roles, and timestamp. The target and timestamp index supports account
 history lookup. Promotion locks the account, updates its role, revokes
 prior sessions and tokens, and inserts one audit event in the same
 transaction. Credentials and email addresses are absent from the audit.
+
+### V8 password recovery
+
+The password_reset_attempts table has one row per user. A unique challenge
+reference ties the browser digest to a PASSWORD_RESET verification
+challenge. The nullable unique authorization digest and state-dependent
+expiry support OTP verification followed by single-use password reset.
+The account lock protects state transitions. A successful reset deletes
+this row and revokes refresh sessions and tokens in the same transaction.
+
+The password_reset_audit table stores the event UUID, administrator UUID
+and event timestamp. It stores no credentials. The expiry index supports
+attempt cleanup. Preserve historical challenges for at least the rolling
+delivery window and configured cooldown. See the
+[recovery retention details](password-recovery-architecture.md).

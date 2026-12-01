@@ -1,0 +1,12 @@
+@baseUrl = https://localhost:8443
+
+### Bootstrap CSRF over the same HTTPS origin and in the same cookie jar.
+# @name resendresetotpCsrf
+GET {{baseUrl}}/api/auth/csrf
+
+### After the cooldown, with the browser cookie from forgot-password and before OTP expiry.
+POST {{baseUrl}}/api/auth/resend-reset-otp
+Content-Type: application/json
+X-CSRF-TOKEN: {{resendresetotpCsrf.response.body.$.token}}
+
+{"email":"auth.fixture+register@example.com"}
