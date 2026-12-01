@@ -70,3 +70,5 @@ refresh-token.*
 *.log
 *.log.*
 logs/
+
+/.codex-evidence-local/

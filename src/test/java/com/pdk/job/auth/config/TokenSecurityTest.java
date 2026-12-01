@@ -155,6 +155,27 @@ class TokenSecurityTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void protectsAllAdminJobMutationsWithCurrentBearerAuthorization() throws Exception {
+        String path = "/api/admin/job-posts/" + UUID.randomUUID();
+        String candidate = credential("CANDIDATE");
+        String admin = credential("ADMIN");
+        String revoked = "Bearer " + jwt.issue(UUID.randomUUID(), UUID.randomUUID()).getTokenValue();
+        for (var request : List.of(put(path), patch(path + "/status"), delete(path))) {
+            mvc.perform(request).andExpect(status().isUnauthorized());
+        }
+        for (var request : List.of(put(path), patch(path + "/status"), delete(path))) {
+            mvc.perform(request.header("Authorization", candidate)).andExpect(status().isForbidden());
+        }
+        for (var request : List.of(put(path), patch(path + "/status"), delete(path))) {
+            mvc.perform(request.header("Authorization", revoked)).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(jobs);
+        mvc.perform(delete(path).header("Authorization", admin)).andExpect(status().isPreconditionRequired());
+        mvc.perform(post(path).header("Authorization", admin)).andExpect(status().isForbidden());
+        mvc.perform(put(path + "/status").header("Authorization", admin)).andExpect(status().isForbidden());
+    }
+
     private String credential(String role) {
         var user = new AuthenticatedUser(UUID.randomUUID(), "Fictional Candidate", EMAIL, role, true);
         var session = UUID.randomUUID();

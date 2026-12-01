@@ -12,6 +12,25 @@ Open these `.http` files in VS Code with the REST Client extension. Set `baseUrl
 | `email/send-email.http` | **Can send real email.** Use a mocked transport or a separately approved run with both inboxes controlled by the tester. |
 | `email/negative-tests.http` | Exercises invalid paths that fail before Gmail. Run with Gmail disabled or mocked. |
 
+## Job lifecycle fixtures
+
+Use a fictional administrator bearer token and a disposable development database for
+admin reads and writes. A candidate token only allows the candidate workflow. The
+candidate and anonymous requests in the authorization fixture verify the access gates.
+
+| Fixture | Expected behavior |
+| --- | --- |
+| job-posts/admin-retrieval.http | Full records including archived jobs and an ETag on detail |
+| job-posts/admin-update.http | Replace a job with the current ETag, reject a stale version, reject a duplicate URL |
+| job-posts/admin-status.http | Publish, reopen or close eligible jobs |
+| job-posts/admin-archive.http | Archive and repeat with the returned ETag, verify public 404 and admin 200 |
+| job-posts/admin-authorization.http | Anonymous 401 and candidate 403 |
+
+Copy the UUID and quoted ETag from administrator detail or the latest successful
+mutation. Refresh both when selecting another job. The public fixtures require no
+token. Use the isolated fixtures with mail delivery mocked or disabled.
+[Job API guide](../docs/04-build/job-management-api-guide.md)
+
 ## Multipart application
 
 Copy the disposable job UUID to `jobId` in [send-email.http](email/send-email.http). The fixture sends exactly two parts, an `application/json` part named `application` and an `application/pdf` file named `resume`. REST Client includes [synthetic-resume.pdf](email/synthetic-resume.pdf) from the local directory. The PDF contains fictional content only. The resume limit is 5 MiB and the entire request limit is 6 MiB.

@@ -309,9 +309,10 @@ See the [JWT design](docs/03-design/authentication-architecture.md) and
 [REST fixtures](api-tests/README.md).
 
 Production exposes health only. In development, anyone can read public job
-summaries. Admin bearer sessions can create and inspect complete job records.
+details and skills. Admin bearer sessions can create, replace, change status and archive jobs.
 Candidate bearer sessions can submit applications using the verified account
-identity. [Authorization architecture](docs/03-design/authorization-architecture.md) ·
+identity. [Job API guide](docs/04-build/job-management-api-guide.md)
+[Authorization architecture](docs/03-design/authorization-architecture.md) ·
 [Owner provisioning guide](docs/setup/admin-provisioning-guide.md)
 
 ## Google Sign-In in development

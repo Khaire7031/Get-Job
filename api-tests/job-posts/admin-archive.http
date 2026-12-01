@@ -1,0 +1,17 @@
+@baseUrl = https://localhost:8443
+@jobId = 00000000-0000-4000-8000-000000000001
+@adminToken = GET_JOB_NOW_ADMIN_ACCESS_TOKEN_PLACEHOLDER
+@version = "0"
+
+### Archive the job (204)
+# Repeat with the returned ETag to verify an idempotent 204.
+DELETE {{baseUrl}}/api/admin/job-posts/{{jobId}}
+Authorization: Bearer {{adminToken}}
+If-Match: {{version}}
+
+### Hidden from the public (404)
+GET {{baseUrl}}/api/job-posts/{{jobId}}
+
+### Still available to administrators (200 with ARCHIVED)
+GET {{baseUrl}}/api/admin/job-posts/{{jobId}}
+Authorization: Bearer {{adminToken}}

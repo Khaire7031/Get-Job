@@ -51,7 +51,7 @@ public class ApiSecurityConfig {
         var cors = new CorsConfiguration();
         // This milestone supports same-origin HTTPS only.
         cors.setAllowedOrigins(List.of());
-        cors.setAllowedMethods(List.of("GET", "HEAD", "POST"));
+        cors.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"));
         cors.setAllowedHeaders(List.of("Content-Type", "X-CSRF-TOKEN", "Authorization"));
         cors.setAllowCredentials(false);
         source.registerCorsConfiguration("/**", cors);
@@ -116,7 +116,7 @@ public class ApiSecurityConfig {
                                     // Keep CSRF enabled on the Google link POSTs even with a bearer token.
                                     filter.setRequireCsrfProtectionMatcher(request ->
                                             CsrfFilter.DEFAULT_CSRF_MATCHER.matches(request)
-                                            && !createJob.matches(request) && !apply.matches(request));
+                                            && !createJob.matches(request) && !apply.matches(request) && !adminJobs.matches(request));
                                     return filter;
                                 }
                             }))
@@ -135,6 +135,9 @@ public class ApiSecurityConfig {
                                 .requestMatchers(apply).hasRole("CANDIDATE")
                                 .requestMatchers(HttpMethod.GET, "/api/admin/job-posts", "/api/admin/job-posts/{id}").hasRole("ADMIN")
                                 .requestMatchers(HttpMethod.HEAD, "/api/admin/job-posts", "/api/admin/job-posts/{id}").hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.PUT, "/api/admin/job-posts/{id}").hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.PATCH, "/api/admin/job-posts/{id}/status").hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.DELETE, "/api/admin/job-posts/{id}").hasRole("ADMIN")
                                 .anyRequest().denyAll();
                     })
                     .oauth2ResourceServer(resource -> resource

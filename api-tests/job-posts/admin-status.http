@@ -1,0 +1,21 @@
+@baseUrl = https://localhost:8443
+@jobId = 00000000-0000-4000-8000-000000000001
+@adminToken = GET_JOB_NOW_ADMIN_ACCESS_TOKEN_PLACEHOLDER
+@version = "0"
+
+### Publish or reopen an eligible job (200)
+PATCH {{baseUrl}}/api/admin/job-posts/{{jobId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+If-Match: {{version}}
+
+{"status":"ACTIVE"}
+
+### Close an active job (200)
+# Copy the current ETag after publication.
+PATCH {{baseUrl}}/api/admin/job-posts/{{jobId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+If-Match: {{version}}
+
+{"status":"CLOSED"}

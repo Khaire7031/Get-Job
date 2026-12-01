@@ -10,6 +10,7 @@ transition in this milestone. There is no public role-management API.
 | GET or HEAD /api/job-posts and /api/job-posts/{id} | Public job view | Public job view | Public job view |
 | POST /api/job-posts | 401 | 403 | Create and return complete job |
 | GET or HEAD /api/admin/job-posts and /api/admin/job-posts/{id} | 401 | 403 | Complete job records, no-store |
+| PUT or DELETE /api/admin/job-posts/{id} and PATCH /api/admin/job-posts/{id}/status | 401 | 403 | Conditional job mutation |
 | POST /email/send | 401 | Submit eligible application | 403 |
 
 The matrix applies to the development profile. Protected APIs require both
@@ -22,7 +23,7 @@ The filter chain validates the JWT and resolves the current account and
 session on every protected request. Role claims supplied by a caller do not
 determine permissions. Invalid or inactive sessions receive the existing
 401 problem response. Authenticated callers without the required role
-receive the existing 403 problem response. Job creation and application
+receive the existing 403 problem response. Administrator job operations and application
 submission accept an Authorization bearer header only. They do not use
 refresh cookies as credentials and are exempt from cookie CSRF checks.
 Cookie-backed auth operations retain the current CSRF protections. CORS
@@ -30,22 +31,11 @@ continues to limit operations to same-origin clients.
 
 ## Job data
 
-The only public fields are `id`, `jobTitle`, `companyName`, `status` and
-`createdAt`. The public label format excludes digits, URL delimiters,
-email delimiters and control characters, and suppresses labels that
-contain structured poster or recruiter names. Ineligible labels return
-null. Unstructured descriptions, instructions, location and other text,
-URLs, images, recruiter/contact records, raw source text and metadata stay
-out of the public contract. The full stored job contract is retained for
-authorized administrative reads and creation. A public source link could
-independently expose information on the external site if a future milestone
-chooses to publish it.
-
 Public reads and applications require ACTIVE status and a public visibility
 value of PUBLIC or ANYONE, or an unspecified visibility on a legacy active
-record. Other visibility values and non-active statuses are excluded.
-The public detail route returns 404 for unavailable jobs. There is no
-automatic deadline processing.
+record. The public detail route returns 404 for unavailable jobs. The
+[job management architecture](job-management-architecture.md) defines the richer
+public allowlist, recruiter privacy policy and lifecycle.
 
 ## Candidate applications
 

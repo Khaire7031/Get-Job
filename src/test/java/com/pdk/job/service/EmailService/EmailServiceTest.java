@@ -136,6 +136,14 @@ class EmailServiceTest {
         reject(404);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"DRAFT", "EXPIRED", "ARCHIVED"})
+    void rejectsOtherNonActiveStatusesBeforeGmail(String status) {
+        when(jobs.getJobPostById(ID)).thenReturn(job);
+        job.setStatus(status);
+        reject(404);
+    }
+
     @Test
     void generatesSafeAttachmentNamesForUnicodeAndLongNames() {
         assertThat(MimeMessageBuilder.filename("\u65b0\u3057\u3044")).isEqualTo("Candidate_Resume.pdf");

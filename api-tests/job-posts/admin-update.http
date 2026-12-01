@@ -1,0 +1,49 @@
+@baseUrl = https://localhost:8443
+@jobId = 00000000-0000-4000-8000-000000000001
+@adminToken = GET_JOB_NOW_ADMIN_ACCESS_TOKEN_PLACEHOLDER
+@version = "0"
+@duplicateUrl = https://www.linkedin.com/jobs/view/1234567891/
+
+### Full replacement (200)
+# Use the current ETag for this UUID. Unspecified optional fields are cleared.
+PUT {{baseUrl}}/api/admin/job-posts/{{jobId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+If-Match: {{version}}
+
+{
+  "companyName": "Example Labs",
+  "jobTitle": "Platform Engineer",
+  "visibility": "PUBLIC",
+  "postUrl": "https://www.linkedin.com/jobs/view/1234567890/",
+  "location": "Remote",
+  "workMode": "Hybrid",
+  "jobDescription": "Build synthetic APIs.\nMaintain test fixtures.",
+  "hrEmail": "recruiter@example.invalid",
+  "keySkills": ["Java", "PostgreSQL"]
+}
+
+### Stale replacement (412 stale_job)
+# Run after the first request with its original version variable.
+PUT {{baseUrl}}/api/admin/job-posts/{{jobId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+If-Match: {{version}}
+
+{
+  "companyName": "Example Labs",
+  "jobTitle": "Outdated Editor"
+}
+
+### Duplicate URL replacement (409 duplicate_job)
+# Refresh version and set duplicateUrl to the exact postUrl of a different seeded job.
+PUT {{baseUrl}}/api/admin/job-posts/{{jobId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+If-Match: {{version}}
+
+{
+  "companyName": "Example Labs",
+  "jobTitle": "Platform Engineer",
+  "postUrl": "{{duplicateUrl}}"
+}

@@ -113,6 +113,9 @@ public class JobPost {
     @Column(columnDefinition = "TEXT")
     private String status;
 
+    @Version
+    private long version;
+
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

@@ -9,12 +9,14 @@ Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
+  "status": "ACTIVE",
+  "visibility": "PUBLIC",
   "sourcePlatform": "LINKEDIN",
-  "postUrl": "https://www.linkedin.com/posts/example-labs_fictional-job-listing",
+  "postUrl": "https://www.linkedin.com/jobs/view/1234567890/",
   "originalPostText": "Example Labs is hiring a backend engineer for a fictional team.",
   "postedByName": "Morgan Example",
   "companyName": "Example Labs",
-  "companyWebsite": "https://example.com",
+  "companyLinkedinUrl": "https://www.linkedin.com/company/example-labs/",
   "jobTitle": "Backend & Agent Engineer",
   "location": "Remote",
   "workMode": "REMOTE",
@@ -23,9 +25,23 @@ Content-Type: application/json
   "hashtags": ["Hiring"],
   "hrName": "Morgan Example",
   "hrFirstName": "Morgan",
-  "hrEmail": "recruiter@example.com",
+  "hrEmail": "recruiter@example.invalid",
   "additionalContacts": []
 }
 
 ### Read the job created above (200, read-only)
 GET {{baseUrl}}/api/job-posts/{{createJob.response.body.$.id}}
+
+
+### Create a separate draft (201, public reads return 404 until publication)
+POST {{baseUrl}}/api/job-posts
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "DRAFT",
+  "visibility": "PUBLIC",
+  "companyName": "Example Labs",
+  "jobTitle": "Support Engineer",
+  "postUrl": "https://www.linkedin.com/jobs/view/1234567891/"
+}

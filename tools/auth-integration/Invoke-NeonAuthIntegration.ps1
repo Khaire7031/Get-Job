@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$NeonCli,
     [Parameter(Mandatory)][string]$PostgresDriver,
-    [ValidateSet('RotateMarker', 'Test')][string]$Mode = 'Test'
+    [ValidateSet('RotateMarker', 'Test')][string]$Mode = 'Test',
+    [ValidatePattern('^[A-Za-z][A-Za-z0-9]*$')][string[]]$TestMethods
 )
 
 $ErrorActionPreference = 'Stop'
@@ -107,8 +108,23 @@ try {
     & java -cp $PostgresDriver $source verify
     if ($LASTEXITCODE) { throw 'Independent read-only verification failed.' }
     if ($Mode -eq 'Test') {
-        & .\mvnw.cmd -o -Pauth-postgres-integration '-Dtest=AuthPostgresIT' test
-        if ($LASTEXITCODE) { throw 'PostgreSQL integration tests failed.' }
+        $testSelector = 'AuthPostgresIT'
+        if ($TestMethods) {
+            $testSelector += '#' + ($TestMethods -join '+')
+        }
+        try {
+            # Windows PowerShell can present redirected native stderr as a PowerShell error.
+            $ErrorActionPreference = 'Continue'
+            & .\mvnw.cmd -o -Pauth-postgres-integration "-Dtest=$testSelector" test
+            $testExit = $LASTEXITCODE
+        } finally {
+            & java -cp $PostgresDriver $source verify
+            $inventoryExit = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+        }
+        if ($testExit -or $inventoryExit) {
+            throw "PostgreSQL integration status $testExit; final read-only verification status $inventoryExit."
+        }
     }
 } finally {
     Remove-Item Env:GJN_IT_MODE,Env:GJN_IT_NEON_PROJECT,Env:GJN_IT_NEON_BRANCH,Env:GJN_IT_NEON_HOST,

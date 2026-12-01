@@ -1,6 +1,7 @@
 @baseUrl = https://localhost:8443
+@jobId = 00000000-0000-4000-8000-000000000001
 
-### Read one job (200, read-only)
-# Set jobId in REST Client to a UUID returned by POST in your isolated environment.
+### Read the rich public job (200 for an active public job)
+# Replace jobId with a disposable fixture UUID. Archived and private jobs return 404.
 # @name getJobById
 GET {{baseUrl}}/api/job-posts/{{jobId}}

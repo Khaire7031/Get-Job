@@ -1,0 +1,17 @@
+@baseUrl = https://localhost:8443
+@jobId = 00000000-0000-4000-8000-000000000001
+@candidateToken = GET_JOB_NOW_CANDIDATE_ACCESS_TOKEN_PLACEHOLDER
+
+### Anonymous administrator listing (401)
+GET {{baseUrl}}/api/admin/job-posts
+
+### Anonymous replacement (401)
+PUT {{baseUrl}}/api/admin/job-posts/{{jobId}}
+
+### Candidate status change (403)
+PATCH {{baseUrl}}/api/admin/job-posts/{{jobId}}/status
+Authorization: Bearer {{candidateToken}}
+
+### Candidate archival (403)
+DELETE {{baseUrl}}/api/admin/job-posts/{{jobId}}
+Authorization: Bearer {{candidateToken}}

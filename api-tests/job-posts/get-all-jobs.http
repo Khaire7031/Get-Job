@@ -1,5 +1,6 @@
 @baseUrl = https://localhost:8443
 
-### List jobs (200, read-only)
+### List active public jobs (200)
+# keySkills is a JSON array. Raw recruiter, source and application details are absent.
 # @name getAllJobs
 GET {{baseUrl}}/api/job-posts

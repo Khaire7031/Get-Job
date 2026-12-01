@@ -58,6 +58,18 @@ final class NeonAuthIsolation {
                 } else {
                     verifyStoredMarker(connection, marker);
                     System.out.println("Independent marker match: PASS.");
+                    try (var statement = connection.createStatement();
+                         var rows = statement.executeQuery("""
+                                 SELECT count(*) FROM pg_namespace
+                                 WHERE nspname ~ '^gjn_it_[0-9a-f]{32}$'
+                                   AND nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                                 """)) {
+                        rows.next();
+                        System.out.println("Generated fixture schemas owned by the integration role: " + rows.getLong(1));
+                        if (rows.getLong(1) != 0) {
+                            throw new IllegalStateException("Generated fixture schemas remain.");
+                        }
+                    }
                 }
             }
         } catch (SQLException failure) {

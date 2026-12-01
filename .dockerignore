@@ -26,3 +26,5 @@ api-tests/
 **/*.log
 **/*.log.*
 **/logs
+
+/.codex-evidence-local/

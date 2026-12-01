@@ -27,5 +27,5 @@ Content-Type: application/json
 {
   "jobTitle": "Duplicate Java Engineer",
   "companyName": "Example Labs",
-  "postUrl": "https://example.com/posts/java-engineer-001"
+  "postUrl": "https://www.linkedin.com/jobs/view/1234567890/"
 }

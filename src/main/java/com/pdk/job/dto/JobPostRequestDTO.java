@@ -2,6 +2,7 @@ package com.pdk.job.dto;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import lombok.Data;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -12,55 +13,63 @@ import com.pdk.job.service.EmailService.EmailInput;
 @lombok.ToString(onlyExplicitlyIncluded = true)
 public class JobPostRequestDTO {
 
+    private static final String SINGLE_LINE = "[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]*";
+    private static final String MULTILINE = "[^\\p{Cf}\\p{Cc}&&[^\\r\\n\\t]]*";
+
+    @JsonAnySetter
+    public void rejectUnknownField(String name, Object value) {
+        throw new IllegalArgumentException("Unexpected request field.");
+    }
+
     // LinkedIn post
-    private String sourcePlatform;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String sourcePlatform;
     @Size(max = 2048) private String postUrl;
-    private String originalPostText;
-    private String postImageUrl;
+    @Size(max = 30000) @Pattern(regexp = MULTILINE) private String originalPostText;
+    @Size(max = 2048) private String postImageUrl;
 
     // Posted by
-    private String postedByName;
-    private String postedByLinkedin;
-    private String postedByDesignation;
-    private String postedByImageUrl;
-    private String postedDateText;
-    private String visibility;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String postedByName;
+    @Size(max = 2048) private String postedByLinkedin;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String postedByDesignation;
+    @Size(max = 2048) private String postedByImageUrl;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String postedDateText;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String visibility;
 
     // Company
-    @NotBlank @Size(max = 240) @Pattern(regexp = "[^\\p{Cc}\\p{Zl}\\p{Zp}]+") private String companyName;
-    private String companyLinkedinUrl;
-    private String companyWebsite;
+    @NotBlank @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String companyName;
+    @Size(max = 2048) private String companyLinkedinUrl;
+    @Size(max = 2048) private String companyWebsite;
 
     // Job
-    @NotBlank @Size(max = 240) @Pattern(regexp = "[^\\p{Cc}\\p{Zl}\\p{Zp}]+") private String jobTitle;
-    private String location;
-    private String workMode;
-    private String employmentType;
-    private String experience;
-    private String salary;
-    private String domain;
-    private String project;
-    private String jobDescription;
+    @NotBlank @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String jobTitle;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String location;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String workMode;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String employmentType;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String experience;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String salary;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String domain;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String project;
+    @Size(max = 30000) @Pattern(regexp = MULTILINE) private String jobDescription;
 
-    private List<String> keySkills;
-    private List<String> hashtags;
+    @Size(max = 100) private List<@NotBlank @Size(max = 120) @Pattern(regexp = SINGLE_LINE) String> keySkills;
+    @Size(max = 100) private List<@NotBlank @Size(max = 120) @Pattern(regexp = SINGLE_LINE) String> hashtags;
 
     // Primary HR
-    private String hrName;
-    private String hrFirstName;
-    private String hrLastName;
-    private String hrDesignation;
-    private String hrLinkedinUrl;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String hrName;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String hrFirstName;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String hrLastName;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String hrDesignation;
+    @Size(max = 2048) private String hrLinkedinUrl;
     private String hrEmail;
 
     // Additional HR / recruiter contacts
-    private List<@NotNull @Valid AdditionalContact> additionalContacts;
+    @Size(max = 25) private List<@NotNull @Valid AdditionalContact> additionalContacts;
 
     // Application
     private String applicationEmail;
-    private String applicationUrl;
-    private String applicationInstructions;
-    private String applicationDeadline;
+    @Size(max = 2048) private String applicationUrl;
+    @Size(max = 30000) @Pattern(regexp = MULTILINE) private String applicationInstructions;
+    @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String applicationDeadline;
 
     public String invalidContactField() {
         String[] fields = {"postUrl", "postImageUrl", "postedByLinkedin", "postedByImageUrl", "companyLinkedinUrl",
@@ -68,7 +77,7 @@ public class JobPostRequestDTO {
         String[] urls = {postUrl, postImageUrl, postedByLinkedin, postedByImageUrl, companyLinkedinUrl,
                 companyWebsite, hrLinkedinUrl, applicationUrl};
         for (int i = 0; i < urls.length; i++) {
-            if (urls[i] != null && EmailInput.url(urls[i]) == null) {
+            if (urls[i] != null && !validUrl(urls[i])) {
                 return fields[i];
             }
         }
@@ -76,10 +85,18 @@ public class JobPostRequestDTO {
         if (!optionalMailbox(applicationEmail)) return "applicationEmail";
         if (additionalContacts != null && additionalContacts.stream().anyMatch(contact -> contact == null
                 || !optionalMailbox(contact.getEmail())
-                || (contact.getLinkedinUrl() != null && EmailInput.url(contact.getLinkedinUrl()) == null))) {
+                || (contact.getLinkedinUrl() != null && !validUrl(contact.getLinkedinUrl())))) {
             return "additionalContacts";
         }
         return null;
+    }
+
+    private static final java.util.regex.Pattern ENCODED_CONTROL =
+            java.util.regex.Pattern.compile("%(?:[01][0-9a-f]|7f)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private static boolean validUrl(String value) {
+        String ascii = EmailInput.url(value);
+        return ascii != null && ascii.length() <= 2048 && !ENCODED_CONTROL.matcher(ascii).find();
     }
 
     private static boolean optionalMailbox(String value) {
@@ -96,10 +113,15 @@ public class JobPostRequestDTO {
     @lombok.ToString(onlyExplicitlyIncluded = true)
     public static class AdditionalContact {
 
-        private String name;
-        private String designation;
-        private String linkedinUrl;
+        @JsonAnySetter
+        public void rejectUnknownField(String name, Object value) {
+            throw new IllegalArgumentException("Unexpected contact field.");
+        }
+
+        @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String name;
+        @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String designation;
+        @Size(max = 2048) private String linkedinUrl;
         private String email;
-        private String contactType;
+        @Size(max = 240) @Pattern(regexp = SINGLE_LINE) private String contactType;
     }
 }
