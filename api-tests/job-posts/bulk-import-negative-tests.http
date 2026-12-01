@@ -1,0 +1,47 @@
+@baseUrl = https://localhost:8443
+@adminToken = GET_JOB_NOW_ADMIN_ACCESS_TOKEN_PLACEHOLDER
+@candidateToken = GET_JOB_NOW_CANDIDATE_ACCESS_TOKEN_PLACEHOLDER
+
+### Missing bearer (401)
+POST {{baseUrl}}/api/admin/job-posts/import/preview
+Content-Type: application/json
+
+{"jobs":[{}]}
+
+### Candidate (403)
+POST {{baseUrl}}/api/admin/job-posts/import
+Authorization: Bearer {{candidateToken}}
+Content-Type: application/json
+
+{"jobs":[{}]}
+
+### Envelope rejected (400)
+POST {{baseUrl}}/api/admin/job-posts/import/preview
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"jobs":null}
+
+### Protected fields and unsupported status (200 with INVALID rows)
+POST {{baseUrl}}/api/admin/job-posts/import/preview
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"jobs":[
+  {"companyName":"Example Labs","jobTitle":"Java Engineer","status":"ACTIVE"},
+  {"companyName":"Example Labs","jobTitle":"Java Engineer","id":"00000000-0000-4000-8000-000000000001"}
+]}
+
+### Above 100 rows (400, generate local input first)
+POST {{baseUrl}}/api/admin/job-posts/import/preview
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+< ../../.codex-evidence-local/job-ingestion-fixtures/batch-101.json
+
+### Above 2 MiB (413, generate local input first)
+POST {{baseUrl}}/api/admin/job-posts/import
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+< ../../.codex-evidence-local/job-ingestion-fixtures/body-over-2mib.json

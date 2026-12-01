@@ -1,0 +1,29 @@
+@baseUrl = https://localhost:8443
+@adminToken = GET_JOB_NOW_ADMIN_ACCESS_TOKEN_PLACEHOLDER
+@jobId = 00000000-0000-4000-8000-000000000001
+@staleVersion = "0"
+@currentVersion = "2"
+
+### Stale ETag (412 after review and publish)
+PUT {{baseUrl}}/api/admin/job-posts/{{jobId}}/public-content
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+If-Match: {{staleVersion}}
+
+{"publicJobDescription":"Build services.","publicApplicationInstructions":"Submit a resume."}
+
+### Private contact information (422 with current version)
+PUT {{baseUrl}}/api/admin/job-posts/{{jobId}}/public-content
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+If-Match: {{currentVersion}}
+
+{"publicJobDescription":"Build services.","publicApplicationInstructions":"Email private@example.invalid."}
+
+### Unapproved personal profile (422 with current version)
+PUT {{baseUrl}}/api/admin/job-posts/{{jobId}}/public-content
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+If-Match: {{currentVersion}}
+
+{"publicJobDescription":"Build services.","publicApplicationInstructions":"Submit a resume.","publicApplicationUrl":"https://www.linkedin.com/in/synthetic-contact/"}

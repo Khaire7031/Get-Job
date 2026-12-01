@@ -135,3 +135,28 @@ in [negative-tests.http](auth/negative-tests.http).
 HTTP 202 acknowledges the request generically. Use the code captured by a
 disposable fixture with mocked delivery. The example OTP is for demonstration.
 After HTTP 200 on reset, sign in again with the new fixture password.
+
+## Bulk ingestion and public review fixtures
+
+Use only an approved isolated target for execution. Run the preview before
+import, copy the committed UUID, and retrieve the administrator record for
+its quoted ETag. Review and publish from the same fixture using the ETag
+returned after each mutation.
+
+| Fixture | Expected behavior |
+| --- | --- |
+| job-posts/bulk-import-preview.http | Advisory row outcomes and summary |
+| job-posts/bulk-import.http | Partial success, private drafts and exact-URL retry behavior |
+| job-posts/bulk-import-negative-tests.http | Authentication, request limits and protected fields |
+| job-posts/review-public-content.http | Versioned review, draft 404, explicit publication and public detail |
+| job-posts/public-content-negative-tests.http | Stale ETag, private contact text and personal profile rejection |
+
+Generate the synthetic 1, 10, 50, 100 and 101-row inputs and the oversized
+body locally with the command below. Output goes to the ignored evidence
+directory. The generator makes no HTTP requests.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\api-tests\job-posts\New-SyntheticBulkFixtures.ps1
+```
+
+[Bulk job ingestion API guide](../docs/04-build/job-ingestion-api-guide.md)

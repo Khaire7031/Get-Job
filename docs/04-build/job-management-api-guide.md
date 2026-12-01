@@ -50,3 +50,7 @@ The public list and detail return the same allowlist. Suppressed scalar fields a
 ```
 
 Use the existing email application workflow for eligible authenticated candidates. See the [HTTP fixtures](../../api-tests/README.md).
+
+## Bulk ingestion and reviewed content
+
+The three administrator operations for preview, draft import and public content review are documented separately. The administrative response retains the existing fields and includes reviewed fields when present. Public detail may include reviewed text and links after publication. Public list remains a compact summary. See [Bulk job ingestion API](job-ingestion-api-guide.md).

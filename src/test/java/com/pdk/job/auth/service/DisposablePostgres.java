@@ -78,6 +78,7 @@ final class DisposablePostgres {
         }
         config.setUsername(ROLE);
         config.setPassword(password);
+        config.addDataSourceProperty("logServerErrorDetail", "false");
         config.setMaximumPoolSize(schema == null ? 1 : 4);
         config.setMinimumIdle(0);
         config.setConnectionTimeout(Duration.ofSeconds(5).toMillis());

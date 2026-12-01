@@ -27,6 +27,9 @@ import com.pdk.job.auth.service.JwtTokens;
 import com.pdk.job.auth.service.RefreshSessions;
 import com.pdk.job.controller.ApiExceptionHandler;
 import com.pdk.job.controller.JobPostController;
+import com.pdk.job.controller.JobImportController;
+import com.pdk.job.dto.JobImport;
+import com.pdk.job.service.JobPostService.JobIngestionService;
 import com.pdk.job.controller.EmailController;
 import com.pdk.job.entity.JobPost;
 import com.pdk.job.service.JobPostService.JobPostService;
@@ -49,7 +52,9 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.*;
@@ -69,6 +74,7 @@ class TokenSecurityTest {
     @Autowired private AuthRateLimiter limits;
     @Autowired private JwtTokens jwt;
     @Autowired private JobPostService jobs;
+    @Autowired private JobIngestionService ingestion;
     @Autowired private EmailService email;
     @Autowired private PasswordRecovery recovery;
     @Autowired private VerificationChallengeService challenges;
@@ -444,6 +450,102 @@ class TokenSecurityTest {
         }
     }
 
+    @Test
+    void importAndReviewRequireCurrentAdministratorAuthorization() throws Exception {
+        String root = "/api/admin/job-posts";
+        String contentPath = root + "/" + UUID.randomUUID() + "/public-content";
+        String candidate = credential("CANDIDATE");
+        String inactive = "Bearer " + jwt.issue(UUID.randomUUID(), UUID.randomUUID()).getTokenValue();
+        for (var request : List.of(post(root + "/import/preview"), post(root + "/import"), put(contentPath))) {
+            mvc.perform(request.contentType("application/json")).andExpect(status().isUnauthorized());
+            mvc.perform(request.header("Authorization", candidate)).andExpect(status().isForbidden());
+        }
+        for (var request : List.of(post(root + "/import/preview"), post(root + "/import"), put(contentPath))) {
+            mvc.perform(request.contentType("application/json").header("Authorization", inactive))
+                    .andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(ingestion, jobs);
+    }
+
+    @Test
+    void importRejectsMalformedAndOversizedBodiesAndUsesNoStore() throws Exception {
+        String root = "/api/admin/job-posts/import";
+        String admin = credential("ADMIN");
+        for (String input : List.of("", "null", "[]", "{}", "{\"jobs\":null}", "{\"jobs\":{}}",
+                "{\"jobs\":[", "{\"jobs\":[]}{}", "{\"jobs\":[],\"jobs\":[]}", "{\"jobs\":[],\"id\":1}")) {
+            mvc.perform(post(root + "/preview").header("Authorization", admin)
+                    .contentType("application/json").content(input)).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("invalid_import_request"));
+        }
+        mvc.perform(post(root).header("Authorization", admin).contentType("application/json")
+                .content(" ".repeat(2 * 1024 * 1024 + 1))).andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.code").value("import_too_large"));
+        verifyNoInteractions(ingestion);
+        var summary = new JobImport.Summary(1, 1, 0, 0, 0, 0, 0);
+        when(ingestion.process(any(), eq(true))).thenReturn(new JobImport.Response(summary,
+                List.of(new JobImport.Row(1, JobImport.Outcome.READY))));
+        mvc.perform(post(root + "/preview").header("Authorization", admin).contentType("application/json")
+                .content("{\"jobs\":[{\"jobTitle\":\"Engineer\",\"companyName\":\"Example Labs\"}]}"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.summary.ready").value(1))
+                .andExpect(jsonPath("$.results[0].outcome").value("READY"))
+                .andExpect(jsonPath("$.results[0].jobId").doesNotExist());
+    }
+
+    @Test
+    void importCapsTheStreamWhenContentLengthIsUnknown() throws Exception {
+        var request = mock(jakarta.servlet.http.HttpServletRequest.class);
+        when(request.getContentLengthLong()).thenReturn(-1L);
+        byte[] oversized = new byte[2 * 1024 * 1024 + 1];
+        var stream = new org.springframework.mock.web.DelegatingServletInputStream(
+                new java.io.ByteArrayInputStream(oversized));
+        when(request.getInputStream()).thenReturn(stream);
+        var controller = new JobImportController(ingestion, JsonMapper.builder().build());
+        var problem = assertThrows(com.pdk.job.controller.ApiFailure.class, () -> controller.execute(request));
+        assertEquals(413, problem.status());
+        assertEquals("import_too_large", problem.code());
+        verifyNoInteractions(ingestion);
+    }
+
+    @Test
+    void reviewUsesVersionAndOnlyPublicDetailIncludesApprovedContent() throws Exception {
+        var job = new JobPost();
+        job.setId(UUID.randomUUID());
+        job.setVersion(2);
+        job.setStatus("DRAFT");
+        job.setJobTitle("Engineer");
+        job.setCompanyName("Example Labs");
+        job.setJobDescription("private@example.com");
+        job.setPublicJobDescription("Build Spring services.");
+        job.setPublicApplicationInstructions("Submit a resume through the portal.");
+        job.setPublicApplicationUrl("https://careers.example.com/jobs/engineer");
+        when(jobs.getJobPostById(job.getId())).thenReturn(job);
+        when(jobs.getAllJobPosts()).thenReturn(List.of(job));
+        when(jobs.reviewPublicContent(eq(job.getId()), eq(1L), any())).thenReturn(job);
+        String path = "/api/admin/job-posts/" + job.getId() + "/public-content";
+        String admin = credential("ADMIN");
+        String body = """
+                {"publicJobDescription":"Build Spring services.",
+                 "publicApplicationInstructions":"Submit a resume through the portal."}
+                """;
+        mvc.perform(put(path).header("Authorization", admin).contentType("application/json").content(body))
+                .andExpect(status().isPreconditionRequired());
+        mvc.perform(put(path).header("Authorization", admin).header("If-Match", "\"1\"")
+                .contentType("application/json").content(body.replace("{", "{\"approvedBy\":\"fake\",")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put(path).header("Authorization", admin).header("If-Match", "\"1\"")
+                .contentType("application/json").content(body))
+                .andExpect(status().isOk()).andExpect(header().string("ETag", "\"2\""))
+                .andExpect(jsonPath("$.publicJobDescription").value("Build Spring services."));
+        mvc.perform(get("/api/job-posts/{id}", job.getId())).andExpect(status().isNotFound());
+        job.setStatus("ACTIVE");
+        mvc.perform(get("/api/job-posts/{id}", job.getId())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.publicApplicationUrl").value(job.getPublicApplicationUrl()))
+                .andExpect(jsonPath("$.jobDescription").doesNotExist());
+        mvc.perform(get("/api/job-posts")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].publicJobDescription").doesNotExist());
+    }
+
     private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder recoveryPost(
             String path, Bootstrap csrf, String body) {
         return post("/api/auth/" + path).secure(true).contentType("application/json").content(body)
@@ -470,13 +572,15 @@ class TokenSecurityTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({ApiSecurityConfig.class, TokenController.class, PasswordRecoveryController.class, ApiExceptionHandler.class, JobPostController.class, EmailController.class})
+    @Import({ApiSecurityConfig.class, TokenController.class, PasswordRecoveryController.class, ApiExceptionHandler.class, JobPostController.class, JobImportController.class, EmailController.class})
     static class Web {
         @Bean RefreshSessions refreshSessions() { return mock(RefreshSessions.class); }
         @Bean PasswordRecovery passwordRecovery() { return mock(PasswordRecovery.class); }
         @Bean VerificationChallengeService verificationChallengeService() { return mock(VerificationChallengeService.class); }
         @Bean Executor passwordRecoveryExecutor() { return Runnable::run; }
         @Bean AuthRateLimiter authRateLimiter() { return mock(AuthRateLimiter.class); }
+        @Bean JobIngestionService ingestion() { return mock(JobIngestionService.class); }
+        @Bean JsonMapper jsonMapper() { return JsonMapper.builder().build(); }
         @Bean JobPostService jobPostService() { return mock(JobPostService.class); }
         @Bean EmailService emailService() { return mock(EmailService.class); }
         @Bean JwtTokens jwtTokens() {

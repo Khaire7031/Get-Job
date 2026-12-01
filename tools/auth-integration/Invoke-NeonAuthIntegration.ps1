@@ -2,11 +2,14 @@
 param(
     [Parameter(Mandatory)][string]$NeonCli,
     [Parameter(Mandatory)][string]$PostgresDriver,
-    [ValidateSet('RotateMarker', 'Test')][string]$Mode = 'Test',
+    [ValidateSet('RotateMarker', 'Test', 'Benchmark')][string]$Mode = 'Test',
     [ValidatePattern('^[A-Za-z][A-Za-z0-9]*$')][string[]]$TestMethods
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Mode -eq 'Benchmark' -and $TestMethods) {
+    throw 'Benchmark mode selects its dedicated scenario.'
+}
 $project = 'crimson-night-08574717'
 $branch = 'br-crimson-art-be1p218h'
 $endpoint = 'ep-wispy-lake-be5tqix0.c-9.us-east-2.aws.neon.tech'
@@ -107,15 +110,22 @@ try {
     }
     & java -cp $PostgresDriver $source verify
     if ($LASTEXITCODE) { throw 'Independent read-only verification failed.' }
-    if ($Mode -eq 'Test') {
+    if ($Mode -in 'Test', 'Benchmark') {
         $testSelector = 'AuthPostgresIT'
-        if ($TestMethods) {
+        $benchmarkOptions = @('-DexcludedGroups=ingestion-benchmark')
+        if ($Mode -eq 'Benchmark') {
+            $testSelector += '#measureBoundedSequentialIngestion'
+            $benchmarkOptions = @('-Dgroups=ingestion-benchmark', '-Dgjn.jobs.benchmark=true')
+        } elseif ($TestMethods) {
             $testSelector += '#' + ($TestMethods -join '+')
         }
         try {
             # Windows PowerShell can present redirected native stderr as a PowerShell error.
             $ErrorActionPreference = 'Continue'
-            & .\mvnw.cmd -o -Pauth-postgres-integration "-Dtest=$testSelector" test
+            & .\mvnw.cmd -o -Pauth-postgres-integration "-Dtest=$testSelector" @benchmarkOptions test 2>&1 |
+                ForEach-Object {
+                    if ("$_" -notmatch '(?i)(?:jdbc:)?postgres(?:ql)?://') { $_ }
+                }
             $testExit = $LASTEXITCODE
         } finally {
             & java -cp $PostgresDriver $source verify

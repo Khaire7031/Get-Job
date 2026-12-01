@@ -43,7 +43,7 @@ public class JobPostController {
         if (!JobPostService.isPublic(job)) {
             throw new ApiFailure(404, "job_not_found", "The requested job could not be found.");
         }
-        return PublicJob.from(job);
+        return PublicJob.detail(job);
     }
 
     @GetMapping("/api/admin/job-posts")
@@ -63,6 +63,13 @@ public class JobPostController {
             @Valid @RequestBody JobPostRequestDTO request) {
         validateContacts(request);
         return adminResponse(HttpStatus.OK, jobs.replaceJob(id, version(ifMatch), request));
+    }
+
+    @PutMapping("/api/admin/job-posts/{id}/public-content")
+    public ResponseEntity<AdminJob> reviewPublicContent(@PathVariable UUID id,
+            @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) String ifMatch,
+            @Valid @RequestBody com.pdk.job.dto.PublicJobContent request) {
+        return adminResponse(HttpStatus.OK, jobs.reviewPublicContent(id, version(ifMatch), request));
     }
 
     @PatchMapping("/api/admin/job-posts/{id}/status")

@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.pdk.job.entity.JobPost;
 import com.pdk.job.service.EmailService.EmailInput;
 import tools.jackson.core.JacksonException;
@@ -20,7 +21,11 @@ public record PublicJob(
         UUID id, String jobTitle, String companyName, String companyLinkedinUrl,
         String location, String workMode, String employmentType, String experience, String salary,
         String domain, List<String> keySkills, String postUrl, String applicationDeadline,
-        String status, LocalDateTime createdAt, LocalDateTime updatedAt) {
+        String status, LocalDateTime createdAt, LocalDateTime updatedAt,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String publicJobDescription,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String publicApplicationInstructions,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String publicApplicationUrl,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String publicCompanyUrl) {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final Pattern LABEL = Pattern.compile("[\\p{L}][\\p{L}\\p{M} &,'()+#-]{0,119}");
@@ -28,7 +33,23 @@ public record PublicJob(
             "\\b(contact|call|text|email|e-mail|whatsapp|telegram|signal|recruiter|reach|message|dm|mailto|linkedin|http|https)\\b",
             Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern REVIEW_TEXT = Pattern.compile("[\\p{L}\\p{M}\\p{N} .,;:!?()'&/+\\u2019\\u2013\\u2014#\\-\\r\\n\\t]+");
+    private static final Pattern CONTACT_VALUE = Pattern.compile(
+            "(?:\\p{N}[\\s.()+/-]*){7}|\\b[\\p{L}\\p{N}-]+\\.[\\p{L}]{2,}\\b"
+            + "|\\b[\\p{L}\\p{N}._%+-]+\\s+(?:at|\\(at\\))\\s+[\\p{L}\\p{N}-]+"
+            + "\\s+(?:dot|\\(dot\\))\\s+[\\p{L}]{2,}\\b", Pattern.CASE_INSENSITIVE);
+
     public static PublicJob from(JobPost job) {
+        return project(job, null);
+    }
+
+    public static PublicJob detail(JobPost job) {
+        var content = new PublicJobContent(job.getPublicJobDescription(), job.getPublicApplicationInstructions(),
+                job.getPublicApplicationUrl(), job.getPublicCompanyUrl());
+        return project(job, invalidReviewedField(job, content) == null ? content : null);
+    }
+
+    private static PublicJob project(JobPost job, PublicJobContent content) {
         List<String> privateNames = privateNames(job);
         String company = label(job.getCompanyName(), privateNames);
         return new PublicJob(job.getId(), label(job.getJobTitle(), privateNames), company,
@@ -37,7 +58,67 @@ public record PublicJob(
                 label(job.getEmploymentType(), privateNames), label(job.getExperience(), privateNames),
                 label(job.getSalary(), privateNames), label(job.getDomain(), privateNames),
                 skills(job.getKeySkills(), privateNames), linkedInPage(job.getPostUrl(), "/jobs/view/[0-9]{1,20}/?"),
-                deadline(job.getApplicationDeadline()), "ACTIVE", job.getCreatedAt(), job.getUpdatedAt());
+                deadline(job.getApplicationDeadline()), "ACTIVE", job.getCreatedAt(), job.getUpdatedAt(),
+                content == null ? null : content.publicJobDescription(),
+                content == null ? null : content.publicApplicationInstructions(),
+                content == null ? null : content.publicApplicationUrl(),
+                content == null ? null : content.publicCompanyUrl());
+    }
+
+    public static String invalidReviewedField(JobPost job, PublicJobContent content) {
+        List<String> names = privateNames(job);
+        if (!safeReviewedText(content.publicJobDescription(), 4000, names)) {
+            return "publicJobDescription";
+        }
+        if (!safeReviewedText(content.publicApplicationInstructions(), 2000, names)) {
+            return "publicApplicationInstructions";
+        }
+        if (!safeReviewedLink(content.publicApplicationUrl(), false, names)) {
+            return "publicApplicationUrl";
+        }
+        if (!safeReviewedLink(content.publicCompanyUrl(), true, names)) {
+            return "publicCompanyUrl";
+        }
+        return null;
+    }
+
+    private static boolean safeReviewedText(String value, int limit, List<String> names) {
+        if (value == null || value.isBlank() || value.length() > limit || !REVIEW_TEXT.matcher(value).matches()) {
+            return false;
+        }
+        String normalized = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC);
+        String folded = fold(normalized);
+        return REVIEW_TEXT.matcher(normalized).matches() && !CONTACT_CUE.matcher(normalized).find()
+                && !CONTACT_VALUE.matcher(normalized).find()
+                && names.stream().noneMatch(name -> name != null && containsName(folded, name));
+    }
+
+    private static boolean safeReviewedLink(String value, boolean company, List<String> names) {
+        if (value == null) {
+            return true;
+        }
+        String safe = EmailInput.url(value);
+        if (value.length() > 2048 || !value.equals(safe)) {
+            return false;
+        }
+        URI uri = URI.create(safe);
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        String path = uri.getRawPath();
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getPort() != -1
+                || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
+                || !host.matches("(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}")
+                || host.matches(".*\\.(?:local|localhost|internal|test|invalid)")
+                || !path.matches("(?:/[A-Za-z0-9._~-]+)*/?")
+                || !path.equals(uri.normalize().getRawPath())
+                || names.stream().anyMatch(name -> name != null && containsName(fold(host + path), name))) {
+            return false;
+        }
+        if (host.equals("linkedin.com") || host.equals("www.linkedin.com")) {
+            return path.matches(company ? "/company/[A-Za-z0-9-]+/?" : "/jobs/view/[0-9]{1,20}/?");
+        }
+        return !host.contains("linkedin")
+                && !host.matches("(?:.*\\.)?(?:wa\\.me|whatsapp\\.com|t\\.me|telegram\\.me|telegram\\.org|signal\\.me)")
+                && !path.toLowerCase(Locale.ROOT).matches(".*/(?:in|profile|people|contact|mailto|redirect|login)(?:/.*)?");
     }
 
     private static List<String> privateNames(JobPost job) {

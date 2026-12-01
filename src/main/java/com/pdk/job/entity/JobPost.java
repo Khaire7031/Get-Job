@@ -109,6 +109,15 @@ public class JobPost {
     @Column(columnDefinition = "TEXT")
     private String applicationDeadline;
 
+    @Column(columnDefinition = "TEXT")
+    private String publicJobDescription;
+    @Column(columnDefinition = "TEXT")
+    private String publicApplicationInstructions;
+    @Column(columnDefinition = "TEXT")
+    private String publicApplicationUrl;
+    @Column(columnDefinition = "TEXT")
+    private String publicCompanyUrl;
+
     // Job management
     @Column(columnDefinition = "TEXT")
     private String status;

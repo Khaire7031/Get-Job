@@ -1,6 +1,8 @@
 package com.pdk.job.auth.service;
 
 import java.security.SecureRandom;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.*;
 import java.util.Base64;
 import java.util.List;
@@ -16,6 +18,11 @@ import com.pdk.job.auth.entity.User;
 import com.pdk.job.auth.repository.UserRepository;
 import com.pdk.job.controller.ApiFailure;
 import com.pdk.job.dto.AdminJob;
+import com.pdk.job.dto.JobImport;
+import com.pdk.job.dto.PublicJob;
+import com.pdk.job.dto.PublicJobContent;
+import com.pdk.job.service.JobPostService.JobIngestionService;
+import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import com.pdk.job.dto.CreateJobRequest;
 import com.pdk.job.dto.JobStatusRequest.Status;
 import com.pdk.job.entity.JobPost;
@@ -59,17 +66,25 @@ class AuthPostgresIT {
     private VerificationChallengeService challenges;
     private RefreshSessions sessions;
     private PasswordRecovery recovery;
+    private long fixtureSetupMillis;
+    private long controlPoolMillis;
+    private long applicationPoolMillis;
 
     @BeforeAll
     void setup() {
+        long start = System.nanoTime();
         fixture = new DisposablePostgres();
+        long poolStart = System.nanoTime();
         control = fixture.pool(null);
+        controlPoolMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - poolStart);
         admin = JdbcClient.create(control);
         fixture.verifyTarget(admin);
         schema = fixture.newSchema();
         fixture.create(admin, schema);
         schemaCreated = true;
+        poolStart = System.nanoTime();
         appPool = fixture.pool(schema);
+        applicationPoolMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - poolStart);
         application = new AnnotationConfigApplicationContext();
         application.registerBean(DataSource.class, () -> appPool);
         fixture.flyway(appPool, schema, null).migrate();
@@ -88,6 +103,7 @@ class AuthPostgresIT {
         challenges = application.getBean(VerificationChallengeService.class);
         sessions = application.getBean(RefreshSessions.class);
         recovery = application.getBean(PasswordRecovery.class);
+        fixtureSetupMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
     }
 
     @AfterAll
@@ -115,7 +131,7 @@ class AuthPostgresIT {
     @Test
     @Timeout(120) // This case performs two Flyway runs over the remote link.
     void freshMigrationAndUpgradeFromPopulatedV1() {
-        assertEquals(9, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
+        assertEquals(10, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
                 .query(Integer.class).single());
         assertEquals(1, db.sql("""
                 SELECT count(*) FROM pg_attribute
@@ -158,7 +174,7 @@ class AuthPostgresIT {
             latest.validate();
             assertEquals("Synthetic legacy job", upgrade.sql("SELECT job_title FROM job_posts WHERE id = :id")
                     .param("id", job).query(String.class).single());
-            assertEquals("9", latest.info().current().getVersion().getVersion());
+            assertEquals("10", latest.info().current().getVersion().getVersion());
         } finally {
             fixture.drop(admin, upgradeSchema);
         }
@@ -843,7 +859,7 @@ class AuthPostgresIT {
                     VALUES (:id, 'Engineer', 'legacy-unclassified', 'private@example.invalid', '["Java"]',
                         TIMESTAMP '2025-01-02 03:04:05')
                     """).param("id", id).update();
-            var latest = fixture.flyway(pool, upgradeSchema, null);
+            var latest = fixture.flyway(pool, upgradeSchema, "9");
             assertEquals(1, latest.migrate().migrationsExecuted);
             latest.validate();
             assertEquals(1, upgrade.sql("""
@@ -943,6 +959,281 @@ class AuthPostgresIT {
         assertNull(stored.getPostUrl());
     }
 
+    @Test
+    @Timeout(180)
+    void populatedV9UpgradePreservesVersionAndKeepsSourceContentPrivate() {
+        String upgradeSchema = fixture.newSchema();
+        fixture.create(admin, upgradeSchema);
+        try (var pool = fixture.pool(upgradeSchema)) {
+            fixture.flyway(pool, upgradeSchema, "9").migrate();
+            var upgrade = JdbcClient.create(pool);
+            UUID job = UUID.randomUUID();
+            UUID user = UUID.randomUUID();
+            UUID administrator = UUID.randomUUID();
+            UUID identity = UUID.randomUUID();
+            String address = email();
+            upgrade.sql("""
+                    INSERT INTO users (id, full_name, email, normalized_email, role, status, email_verified_at)
+                    VALUES (:id, 'Synthetic Candidate', :email, :email, 'CANDIDATE', 'ACTIVE', CURRENT_TIMESTAMP)
+                    """).param("id", user).param("email", address).update();
+            upgrade.sql("""
+                    INSERT INTO users (id, full_name, email, normalized_email, role, status, email_verified_at)
+                    VALUES (:id, 'Synthetic Administrator', :email, :email, 'ADMIN', 'ACTIVE', CURRENT_TIMESTAMP)
+                    """).param("id", administrator).param("email", email()).update();
+            upgrade.sql("""
+                    INSERT INTO user_identities (id, user_id, provider, provider_subject)
+                    VALUES (:id, :user, 'GOOGLE', 'v9-synthetic-subject')
+                    """).param("id", identity).param("user", user).update();
+            upgrade.sql("""
+                    INSERT INTO job_posts (id, status, version, job_description, application_instructions)
+                    VALUES (:id, 'ACTIVE', 7, 'Private source text', 'Private application text')
+                    """).param("id", job).update();
+            var latest = fixture.flyway(pool, upgradeSchema, null);
+            assertEquals(1, latest.migrate().migrationsExecuted);
+            latest.validate();
+            assertEquals(1, upgrade.sql("""
+                    SELECT count(*) FROM job_posts WHERE id = :id AND version = 7 AND status = 'ACTIVE'
+                    AND job_description = 'Private source text' AND application_instructions = 'Private application text'
+                    AND public_job_description IS NULL AND public_application_instructions IS NULL
+                    AND public_application_url IS NULL AND public_company_url IS NULL
+                    """).param("id", job).query(Integer.class).single());
+            assertEquals(user, upgrade.sql("SELECT id FROM users WHERE normalized_email = :email AND status = 'ACTIVE'")
+                    .param("email", address).query(UUID.class).single());
+            assertEquals(administrator, upgrade.sql("SELECT id FROM users WHERE id = :id AND role = 'ADMIN' AND status = 'ACTIVE'")
+                    .param("id", administrator).query(UUID.class).single());
+            assertEquals(identity, upgrade.sql("""
+                    SELECT id FROM user_identities WHERE user_id = :id AND provider = 'GOOGLE'
+                        AND provider_subject = 'v9-synthetic-subject'
+                    """).param("id", user).query(UUID.class).single());
+            assertEquals(4, upgrade.sql("""
+                    SELECT count(*) FROM information_schema.columns
+                    WHERE table_schema = current_schema() AND table_name = 'job_posts'
+                        AND column_name IN ('public_job_description', 'public_application_instructions',
+                                           'public_application_url', 'public_company_url')
+                        AND data_type = 'text' AND is_nullable = 'YES' AND column_default IS NULL
+                    """).query(Integer.class).single());
+        } finally {
+            fixture.drop(admin, upgradeSchema);
+        }
+    }
+
+    @Test
+    void partialImportCommitsDraftsAroundARejectedDatabaseRow() {
+        var ingestion = application.getBean(JobIngestionService.class);
+        var jobs = application.getBean(JobPostService.class);
+        String first = syntheticPostUrl();
+        String rejected = syntheticPostUrl();
+        String last = syntheticPostUrl();
+        db.sql("""
+                ALTER TABLE job_posts ADD CONSTRAINT test_ingestion_rejection
+                CHECK (job_title <> 'Synthetic Rejected Title')
+                """).update();
+        try {
+            var request = new JobImport.Request(List.of(importRow(first, "Engineer"),
+                    importRow(rejected, "Synthetic Rejected Title"), importRow(last, "Engineer"),
+                    importRow(first, "Engineer"), importRow(syntheticPostUrl(), "")));
+            var preview = ingestion.process(request, true);
+            assertEquals(3, preview.summary().ready());
+            assertEquals(1, preview.summary().duplicate());
+            assertEquals(1, preview.summary().invalid());
+            assertEquals(0, db.sql("SELECT count(*) FROM job_posts WHERE post_url IN (:urls)")
+                    .param("urls", List.of(first, rejected, last)).query(Integer.class).single());
+            var imported = ingestion.process(request, false);
+            assertEquals(List.of(JobImport.Outcome.CREATED, JobImport.Outcome.FAILED, JobImport.Outcome.CREATED,
+                            JobImport.Outcome.DUPLICATE_IN_BATCH, JobImport.Outcome.INVALID),
+                    imported.results().stream().map(JobImport.Row::outcome).toList());
+            assertEquals(0, db.sql("SELECT count(*) FROM job_posts WHERE post_url = :url")
+                    .param("url", rejected).query(Integer.class).single());
+            for (var row : List.of(imported.results().get(0), imported.results().get(2))) {
+                JobPost job = jobs.getJobPostById(row.jobId());
+                assertEquals("DRAFT", job.getStatus());
+                assertEquals(0, job.getVersion());
+                assertNotNull(job.getCreatedAt());
+                assertFalse(JobPostService.isPublic(job));
+            }
+            assertEquals(3, ingestion.process(request, true).summary().duplicate());
+        } finally {
+            db.sql("ALTER TABLE job_posts DROP CONSTRAINT test_ingestion_rejection").update();
+        }
+    }
+
+    @Test
+    void concurrentImportsAndSingleCreationShareDatabaseUniqueness() throws Exception {
+        var ingestion = application.getBean(JobIngestionService.class);
+        var jobs = application.getBean(JobPostService.class);
+        String sharedImport = syntheticPostUrl();
+        var request = new JobImport.Request(List.of(importRow(sharedImport, "Engineer")));
+        var imports = race(() -> ingestion.process(request, false).results().get(0).outcome().name(),
+                () -> ingestion.process(request, false).results().get(0).outcome().name());
+        assertEquals(1, imports.stream().filter("CREATED"::equals).count());
+        assertTrue(imports.stream().anyMatch(result -> result.equals("CONFLICT") || result.equals("DUPLICATE_EXISTING")));
+
+        String sharedCreate = syntheticPostUrl();
+        var mixed = new JobImport.Request(List.of(importRow(sharedCreate, "Engineer")));
+        var results = race(() -> jobResult(() -> jobs.createJobPost(jobRequest(sharedCreate))),
+                () -> ingestion.process(mixed, false).results().get(0).outcome().name());
+        assertEquals(1, results.stream().filter(result -> result.equals("ok") || result.equals("CREATED")).count());
+        for (String source : List.of(sharedImport, sharedCreate)) {
+            assertEquals(1, db.sql("SELECT count(*) FROM job_posts WHERE post_url = :source")
+                    .param("source", source).query(Integer.class).single());
+        }
+    }
+
+    @Test
+    void reviewedContentCommitsWithVersionAndReplacementRevokesApproval() throws Exception {
+        var jobs = application.getBean(JobPostService.class);
+        var request = jobRequest(syntheticPostUrl());
+        request.setStatus("DRAFT");
+        request.setJobDescription("Private application source");
+        var job = jobs.createJobPost(request);
+        var content = new PublicJobContent("Build Spring services.", "Submit a resume through the portal.",
+                "https://careers.example.com/jobs/engineer", "https://example.com/careers");
+        var approval = race(() -> jobResult(() -> jobs.reviewPublicContent(job.getId(), job.getVersion(), content)),
+                () -> jobResult(() -> jobs.reviewPublicContent(job.getId(), job.getVersion(), content)));
+        assertEquals(java.util.Set.of("ok", "stale_job"), java.util.Set.copyOf(approval));
+        var reviewed = jobs.getJobPostById(job.getId());
+        assertEquals("Private application source", reviewed.getJobDescription());
+        assertEquals(content.publicJobDescription(), reviewed.getPublicJobDescription());
+        assertFalse(JobPostService.isPublic(reviewed));
+        var published = jobs.changeStatus(job.getId(), reviewed.getVersion(), Status.ACTIVE);
+        assertEquals(content.publicApplicationUrl(), PublicJob.detail(published).publicApplicationUrl());
+        request.setJobDescription("Changed private source");
+        var edited = jobs.replaceJob(job.getId(), published.getVersion(), request);
+        assertNull(PublicJob.detail(edited).publicJobDescription());
+        assertNull(jobs.getJobPostById(job.getId()).getPublicCompanyUrl());
+    }
+
+    @Test
+    void reviewRacesWithReplacementPublicationAndArchivalAndRollsBackOnConflict() throws Exception {
+        var jobs = application.getBean(JobPostService.class);
+        var old = new PublicJobContent("Build platform services.", "Submit a resume.", null, null);
+        var updated = new PublicJobContent("Build Spring services.", "Submit a resume.", null, null);
+        var draft = jobRequest(syntheticPostUrl());
+        draft.setStatus("DRAFT");
+        draft.setJobDescription("Private source");
+        var job = jobs.createJobPost(draft);
+        var reviewed = jobs.reviewPublicContent(job.getId(), job.getVersion(), old);
+        var other = jobs.createJobPost(jobRequest(syntheticPostUrl()));
+        var invalid = jobRequest(other.getPostUrl());
+        assertEquals("duplicate_job", jobResult(() -> jobs.replaceJob(job.getId(), reviewed.getVersion(), invalid)));
+        var preserved = jobs.getJobPostById(job.getId());
+        assertEquals(reviewed.getVersion(), preserved.getVersion());
+        assertEquals(old.publicJobDescription(), preserved.getPublicJobDescription());
+        assertEquals("Private source", preserved.getJobDescription());
+
+        db.sql("""
+                ALTER TABLE job_posts ADD CONSTRAINT test_review_rejection
+                CHECK (public_job_description <> 'Synthetic rejected review.')
+                """).update();
+        try {
+            assertThrows(DataIntegrityViolationException.class, () -> jobs.reviewPublicContent(job.getId(),
+                    preserved.getVersion(), new PublicJobContent("Synthetic rejected review.", "Send a resume.",
+                            null, null)));
+            var afterFailure = jobs.getJobPostById(job.getId());
+            assertEquals(preserved.getVersion(), afterFailure.getVersion());
+            assertEquals(old.publicJobDescription(), afterFailure.getPublicJobDescription());
+            assertEquals(old.publicApplicationInstructions(), afterFailure.getPublicApplicationInstructions());
+        } finally {
+            db.sql("ALTER TABLE job_posts DROP CONSTRAINT test_review_rejection").update();
+        }
+
+        var replacement = jobRequest(job.getPostUrl());
+        replacement.setJobDescription("Changed private source");
+        var edits = race(() -> jobResult(() -> jobs.reviewPublicContent(job.getId(), preserved.getVersion(), updated)),
+                () -> jobResult(() -> jobs.replaceJob(job.getId(), preserved.getVersion(), replacement)));
+        assertEquals(java.util.Set.of("ok", "stale_job"), java.util.Set.copyOf(edits));
+        var edited = jobs.getJobPostById(job.getId());
+        if ("ok".equals(edits.get(1))) {
+            assertNull(edited.getPublicJobDescription());
+            assertEquals("Changed private source", edited.getJobDescription());
+        } else {
+            assertEquals(updated.publicJobDescription(), edited.getPublicJobDescription());
+            assertEquals("Private source", edited.getJobDescription());
+        }
+
+        var publication = race(() -> jobResult(() -> jobs.reviewPublicContent(job.getId(), edited.getVersion(), old)),
+                () -> jobResult(() -> jobs.changeStatus(job.getId(), edited.getVersion(), Status.ACTIVE)));
+        assertEquals(java.util.Set.of("ok", "stale_job"), java.util.Set.copyOf(publication));
+        var afterPublication = jobs.getJobPostById(job.getId());
+        assertEquals("ok".equals(publication.get(1)), JobPostService.isPublic(afterPublication));
+
+        var archive = race(() -> jobResult(() -> jobs.reviewPublicContent(job.getId(), afterPublication.getVersion(), updated)),
+                () -> jobResult(() -> jobs.changeStatus(job.getId(), afterPublication.getVersion(), Status.ARCHIVED)));
+        assertEquals(java.util.Set.of("ok", "stale_job"), java.util.Set.copyOf(archive));
+        var afterRace = jobs.getJobPostById(job.getId());
+        var archived = jobs.changeStatus(job.getId(), afterRace.getVersion(), Status.ARCHIVED);
+        assertFalse(JobPostService.isPublic(archived));
+        assertEquals("invalid_job_transition", jobResult(() -> jobs.reviewPublicContent(job.getId(),
+                archived.getVersion(), updated)));
+    }
+
+    @Test
+    @Tag("ingestion-benchmark")
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "gjn.jobs.benchmark", matches = "true")
+    @Timeout(420)
+    void measureBoundedSequentialIngestion() throws Exception {
+        var ingestion = application.getBean(JobIngestionService.class);
+        var mapper = application.getBean(JsonMapper.class);
+        var statistics = application.getBean(EntityManagerFactory.class)
+                .unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        try {
+            long connectionStart = System.nanoTime();
+            assertEquals(1, db.sql("SELECT 1").query(Integer.class).single());
+            System.out.printf("JOB002 setup_ms=%d control_pool_ms=%d app_pool_ms=%d pooled_probe_ms=%d%n",
+                    fixtureSetupMillis, controlPoolMillis, applicationPoolMillis,
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - connectionStart));
+            var warmup = new JobImport.Request(List.of(importRow(syntheticPostUrl(), "Engineer")));
+            assertEquals(1, ingestion.process(warmup, true).summary().ready());
+            assertEquals(1, ingestion.process(warmup, false).summary().created());
+            for (int trial = 1; trial <= 2; trial++) {
+                for (int size : List.of(1, 10, 50, 100)) {
+                    String fixture = Files.readString(Path.of(".codex-evidence-local", "job-ingestion-fixtures",
+                            "batch-" + size + ".json"));
+                    String prefix = "https://example.com/jobs/bench-" + UUID.randomUUID() + "-";
+                    var request = mapper.readValue(fixture.replace("https://example.com/jobs/bulk-fixture-", prefix),
+                            JobImport.Request.class);
+                    assertEquals(size, request.jobs().size());
+                    statistics.clear();
+                    long start = System.nanoTime();
+                    var preview = ingestion.process(request, true).summary();
+                    long previewMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                    long previewStatements = statistics.getPrepareStatementCount();
+                    assertEquals(0, benchmarkDraftCount(prefix));
+                    statistics.clear();
+                    start = System.nanoTime();
+                    var imported = ingestion.process(request, false).summary();
+                    long importMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                    long importStatements = statistics.getPrepareStatementCount();
+                    int committed = benchmarkDraftCount(prefix);
+                    assertEquals(size / 10, imported.invalid());
+                    assertEquals(2 * (size / 10), imported.duplicate());
+                    assertEquals(size - imported.invalid() - imported.duplicate(), imported.created());
+                    assertEquals(preview.ready(), imported.created());
+                    assertEquals(preview.invalid(), imported.invalid());
+                    assertEquals(preview.duplicate(), imported.duplicate());
+                    assertEquals(imported.created(), committed);
+                    System.out.printf("JOB002 trial=%d size=%d preview_ms=%d import_ms=%d accepted=%d invalid=%d "
+                            + "duplicate=%d committed=%d preview_statements=%d import_statements=%d%n",
+                            trial, size, previewMs, importMs, imported.created(), imported.invalid(), imported.duplicate(),
+                            committed, previewStatements, importStatements);
+                }
+            }
+        } finally {
+            statistics.setStatisticsEnabled(false);
+        }
+    }
+
+    private int benchmarkDraftCount(String prefix) {
+        return db.sql("SELECT count(*) FROM job_posts WHERE status = 'DRAFT' AND post_url LIKE :prefix")
+                .param("prefix", prefix + "%").query(Integer.class).single();
+    }
+
+    private tools.jackson.databind.JsonNode importRow(String url, String title) {
+        return application.getBean(JsonMapper.class).createObjectNode()
+                .put("companyName", "Example Labs").put("jobTitle", title).put("postUrl", url);
+    }
+
     private static String jobResult(Runnable operation) {
         try {
             operation.run();
@@ -981,8 +1272,9 @@ class AuthPostgresIT {
     @EnableTransactionManagement
     @EnableJpaRepositories(basePackageClasses = {UserRepository.class, JobPostRepository.class})
     @Import({RegistrationConfig.class, VerificationChallengeService.class, RegistrationService.class,
-            JwtTokens.class, RefreshSessions.class, GoogleAccounts.class, GoogleAttempts.class, PasswordRecovery.class, AuthRateLimiter.class, JobPostService.class})
+            JwtTokens.class, RefreshSessions.class, GoogleAccounts.class, GoogleAttempts.class, PasswordRecovery.class, AuthRateLimiter.class, JobPostService.class, JobIngestionService.class})
     static class DatabaseConfig {
+        @Bean LocalValidatorFactoryBean validator() { return new LocalValidatorFactoryBean(); }
         @Bean JsonMapper jsonMapper() {
             return JsonMapper.builder().build();
         }

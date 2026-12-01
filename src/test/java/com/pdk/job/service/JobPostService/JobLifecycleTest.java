@@ -8,6 +8,8 @@ import com.pdk.job.controller.ApiFailure;
 import com.pdk.job.dto.CreateJobRequest;
 import com.pdk.job.dto.JobPostRequestDTO;
 import com.pdk.job.dto.JobStatusRequest.Status;
+import com.pdk.job.dto.PublicJob;
+import com.pdk.job.dto.PublicJobContent;
 import com.pdk.job.entity.JobPost;
 import com.pdk.job.repository.JobPostRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +40,61 @@ class JobLifecycleTest {
         job.setJobTitle("Engineer");
         when(repository.findById(id)).thenReturn(Optional.of(job));
         when(repository.saveAndFlush(any(JobPost.class))).thenAnswer(call -> call.getArgument(0));
+    }
+
+    @Test
+    void reviewPreservesDraftAndPrivateSourceAndReplacementClearsApproval() {
+        job.setJobDescription("Private original notes");
+        var content = new PublicJobContent("Build Spring services.", "Submit a resume through the portal.",
+                "https://careers.example.com/jobs/engineer", "https://www.linkedin.com/company/synthetic-labs/");
+        service.reviewPublicContent(id, 7, content);
+        assertThat(job.getJobDescription()).isEqualTo("Private original notes");
+        assertThat(job.getUpdatedAt()).isAfter(created);
+        assertThat(JobPostService.isPublic(job)).isFalse();
+        assertThat(PublicJob.from(job).publicJobDescription()).isNull();
+        service.changeStatus(id, 7, Status.ACTIVE);
+        assertThat(PublicJob.detail(job).publicApplicationUrl()).isEqualTo(content.publicApplicationUrl());
+        var replacement = new JobPostRequestDTO();
+        replacement.setJobTitle("Engineer");
+        replacement.setCompanyName("Synthetic Labs");
+        service.replaceJob(id, 7, replacement);
+        assertThat(job.getPublicJobDescription()).isNull();
+        assertThat(job.getPublicApplicationInstructions()).isNull();
+        assertThat(job.getPublicApplicationUrl()).isNull();
+        assertThat(job.getPublicCompanyUrl()).isNull();
+    }
+
+    @Test
+    void rejectsStaleArchivedAndKnownPrivatePublicContent() {
+        var content = new PublicJobContent("Build services.", "Submit a resume.", null, null);
+        expectFailure("stale_job", () -> service.reviewPublicContent(id, 6, content));
+        job.setHrName("Synthetic Recruiter");
+        expectFailure("unsafe_public_content", () -> service.reviewPublicContent(id, 7,
+                new PublicJobContent("Work with Synthetic Recruiter.", "Submit a resume.", null, null)));
+        job.setStatus("ARCHIVED");
+        expectFailure("invalid_job_transition", () -> service.reviewPublicContent(id, 7, content));
+        verify(repository, never()).saveAndFlush(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"'Call 555 123 4567'", "'private@example.com'", "'<script>unsafe</script>'",
+            "'View https://example.com'", "'Ask for the hiring manager\u202E'",
+            "'Send to synthetic at example dot invalid'", "'Use synthetic (AT) example (DOT) invalid'",
+            "'Send a reply to 555/123/4567'"})
+    void rejectsContactDetailsControlsAndMarkupInReviewedText(String text) {
+        expectFailure("unsafe_public_content", () -> service.reviewPublicContent(id, 7,
+                new PublicJobContent("Build services.", text, null, null)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"http://example.com/careers", "javascript:alert", "https://fake@careers.example.com/jobs",
+            "https://www.linkedin.com/in/synthetic-user", "https://linkedin.com.example.com/jobs/view/123",
+            "https://example.com/jobs?redirect=https://other.example.com", "https://wa.me/123456789",
+            "https://127.0.0.1/jobs", "https://example.com/a/../redirect", "https://example.com/careers#example",
+            "https://example.com/%70rofile/synthetic"})
+    void rejectsUnsafeReviewedLinks(String url) {
+        expectFailure("unsafe_public_content", () -> service.reviewPublicContent(id, 7,
+                new PublicJobContent("Build services.", "Submit a resume.", url, null)));
     }
 
     @Test

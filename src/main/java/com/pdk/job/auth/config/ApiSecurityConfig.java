@@ -135,7 +135,10 @@ public class ApiSecurityConfig {
                                 .requestMatchers(apply).hasRole("CANDIDATE")
                                 .requestMatchers(HttpMethod.GET, "/api/admin/job-posts", "/api/admin/job-posts/{id}").hasRole("ADMIN")
                                 .requestMatchers(HttpMethod.HEAD, "/api/admin/job-posts", "/api/admin/job-posts/{id}").hasRole("ADMIN")
-                                .requestMatchers(HttpMethod.PUT, "/api/admin/job-posts/{id}").hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.POST, "/api/admin/job-posts/import",
+                                        "/api/admin/job-posts/import/preview").hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.PUT, "/api/admin/job-posts/{id}",
+                                        "/api/admin/job-posts/{id}/public-content").hasRole("ADMIN")
                                 .requestMatchers(HttpMethod.PATCH, "/api/admin/job-posts/{id}/status").hasRole("ADMIN")
                                 .requestMatchers(HttpMethod.DELETE, "/api/admin/job-posts/{id}").hasRole("ADMIN")
                                 .anyRequest().denyAll();

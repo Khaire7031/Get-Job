@@ -74,9 +74,30 @@ public class JobPostService {
             throw invalidTransition();
         }
         replaceFields(job, request);
+        job.setPublicJobDescription(null);
+        job.setPublicApplicationInstructions(null);
+        job.setPublicApplicationUrl(null);
+        job.setPublicCompanyUrl(null);
         if (isPublic(job)) {
             requirePublicationEligibility(job);
         }
+        return modify(job);
+    }
+
+    @Transactional
+    public JobPost reviewPublicContent(UUID id, long version, com.pdk.job.dto.PublicJobContent content) {
+        JobPost job = requireVersion(id, version);
+        if ("ARCHIVED".equalsIgnoreCase(job.getStatus())) {
+            throw invalidTransition();
+        }
+        String invalidField = PublicJob.invalidReviewedField(job, content);
+        if (invalidField != null) {
+            throw new ApiFailure(422, "unsafe_public_content", "Revise " + invalidField + " before approval.");
+        }
+        job.setPublicJobDescription(content.publicJobDescription());
+        job.setPublicApplicationInstructions(content.publicApplicationInstructions());
+        job.setPublicApplicationUrl(content.publicApplicationUrl());
+        job.setPublicCompanyUrl(content.publicCompanyUrl());
         return modify(job);
     }
 

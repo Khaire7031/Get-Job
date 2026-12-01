@@ -28,3 +28,7 @@ The public projector accepts short label-shaped values, rejects contact cues and
 Descriptions, project names, application instructions and arbitrary website, source and application URLs require a separately reviewed public-safe representation before release. The service preserves the original values for administrators. External LinkedIn pages can independently disclose their authors or contacts. Label screening can suppress legitimate values, including numeric experience and salary, and cannot reliably recognize unstructured names, obfuscated contacts or instructions phrased as ordinary labels. Treat concentrated free-form or personal content as private and use controlled values for public job labels. Existing records can return null for suppressed title or company labels.
 
 Job application quotas and replay protection under GJN-APP-003 remain production activation blockers. See the [production readiness assessment](../security/authentication-production-readiness.md).
+
+## Reviewable ingestion
+
+The bulk APIs share creation validation and create drafts through the same job lifecycle. Public content follows a dedicated versioned review operation. Ordinary replacement clears the review. Explicit status transition remains the publication step, including for imported drafts. Existing jobs can continue using the historical projection without reviewed content. See [Job ingestion architecture](job-ingestion-architecture.md).

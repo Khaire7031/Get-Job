@@ -1,0 +1,20 @@
+@baseUrl = https://localhost:8443
+@adminToken = GET_JOB_NOW_ADMIN_ACCESS_TOKEN_PLACEHOLDER
+
+### All-valid preview (200, no writes)
+POST {{baseUrl}}/api/admin/job-posts/import/preview
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"jobs":[{"companyName":"Example Labs","jobTitle":"QA Engineer","keySkills":["Testing"]}]}
+
+### Mixed preview (READY, INVALID, DUPLICATE_IN_BATCH before initial import)
+POST {{baseUrl}}/api/admin/job-posts/import/preview
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"jobs":[
+  {"companyName":"Example Labs","jobTitle":"Java Engineer","postUrl":"https://example.com/jobs/bulk-java","hrEmail":"private@example.invalid"},
+  {"companyName":"Example Labs"},
+  {"companyName":"Example Labs","jobTitle":"Java Engineer","postUrl":"https://example.com/jobs/bulk-java"}
+]}

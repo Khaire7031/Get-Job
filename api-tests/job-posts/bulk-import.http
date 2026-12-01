@@ -1,0 +1,14 @@
+@baseUrl = https://localhost:8443
+@adminToken = GET_JOB_NOW_ADMIN_ACCESS_TOKEN_PLACEHOLDER
+
+### Mixed import (CREATED as DRAFT, INVALID, DUPLICATE_IN_BATCH)
+# Repeat for DUPLICATE_EXISTING on row 1.
+POST {{baseUrl}}/api/admin/job-posts/import
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"jobs":[
+  {"companyName":"Example Labs","jobTitle":"Java Engineer","postUrl":"https://example.com/jobs/bulk-java","hrEmail":"private@example.invalid"},
+  {"companyName":"Example Labs"},
+  {"companyName":"Example Labs","jobTitle":"Java Engineer","postUrl":"https://example.com/jobs/bulk-java"}
+]}

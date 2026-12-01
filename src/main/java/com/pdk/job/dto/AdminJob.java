@@ -3,6 +3,7 @@ package com.pdk.job.dto;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.pdk.job.entity.JobPost;
 
 public record AdminJob(
@@ -44,7 +45,11 @@ public record AdminJob(
         String applicationDeadline,
         String status,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt) {
+        LocalDateTime updatedAt,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String publicJobDescription,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String publicApplicationInstructions,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String publicApplicationUrl,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String publicCompanyUrl) {
     @Override
     public String toString() {
         return "AdminJob[id=" + id + "]";
@@ -90,6 +95,10 @@ public record AdminJob(
                 job.getApplicationDeadline(),
                 job.getStatus(),
                 job.getCreatedAt(),
-                job.getUpdatedAt());
+                job.getUpdatedAt(),
+                job.getPublicJobDescription(),
+                job.getPublicApplicationInstructions(),
+                job.getPublicApplicationUrl(),
+                job.getPublicCompanyUrl());
     }
 }

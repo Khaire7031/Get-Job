@@ -36,9 +36,11 @@ class ProductionEndpointGateTest {
         for (String path : new String[]{"/api/job-posts", "/email/send", "/api/auth/login", "/api/auth/register",
                 "/api/auth/resend-otp", "/api/auth/verify-email", "/api/auth/refresh", "/api/auth/logout",
                 "/api/auth/forgot-password", "/api/auth/resend-reset-otp", "/api/auth/verify-reset-otp", "/api/auth/reset-password",
-                "/api/auth/google", "/api/auth/google/attempt", "/api/auth/google/link", "/api/auth/google/link/attempt"}) {
+                "/api/auth/google", "/api/auth/google/attempt", "/api/auth/google/link", "/api/auth/google/link/attempt",
+                "/api/admin/job-posts/import", "/api/admin/job-posts/import/preview"}) {
             mvc.perform(post(path)).andExpect(status().isUnauthorized());
         }
+        mvc.perform(put("/api/admin/job-posts/sample/public-content")).andExpect(status().isUnauthorized());
     }
 
     @Configuration(proxyBeanMethods = false)
