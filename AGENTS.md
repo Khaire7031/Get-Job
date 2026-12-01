@@ -7,3 +7,10 @@
 - Keep shared evidence sanitized. Store reviewed private prompts, session references and supporting reports under the ignored `.codex-evidence-local/` directory. Keep credentials, private markers and raw sensitive logs out of evidence.
 - Update the master evidence index. Preserve earlier milestone records and use verified publication references only.
 - Stop for required owner approvals before protected integration, live acceptance, deployment or publication.
+
+## Repository workflow
+
+- Get Job Now uses Java 17, Spring Boot, PostgreSQL and Flyway. Inspect source, build files and current repository docs before assuming behavior. Treat published Flyway migrations as immutable. Keep production health-only unless a separately approved milestone changes that gate.
+- Require explicit current-task owner approval before remote PostgreSQL operations, live email or Google authentication, administrator provisioning, credential rotation, certificate trust changes, destructive filesystem changes, production configuration changes, deployment, Git staging, committing or pushing, unapproved dependency installation, or major architecture changes. A skill invocation or earlier milestone approval grants no additional permissions. Preserve platform safeguards and stop if mandatory isolation fails.
+- Use only relevant repository skills under `.agents/skills/`. Requirements analysis scopes behavior, implementation changes approved behavior, QA verifies, security reviews risk, PostgreSQL verifies approved database scenarios, competition evidence records actual work, and Git publication handles approved Git actions. The milestone prompt supplies the feature scope, acceptance criteria and approval.
+- If skills are unavailable, follow these policies and consult README, the relevant design and testing documents, the PostgreSQL isolation plan or master evidence index as applicable. See the [development workflow guide](docs/04-build/codex-development-workflow.md).
