@@ -1,5 +1,7 @@
 # Backend Stage A operations
 
+For the first production-backed smoke test, use the `production` profile and the independently verified production runtime credentials. The staging procedures below are historical. For production, use the deployment guide and the health and route-denial checks from the acceptance plan after separate approval. Keep fixture, failure-injection and recovery exercises isolated from production. [Production preparation](../codex-evidence/GJN-DEPLOY-BE-002-A.md)
+
 Use the [deployment guide](render-deployment-guide.md), [environment inventory](backend-environment-variables.md) and [Neon procedure](neon-staging-and-migration-guide.md). After approval, record release SHA, image digest if available, expected staging target, sanitized health outcomes, cold/warm timings and peak memory. Use Render's assigned hostname and keep the first verification direct to the service.
 
 | Symptom | Operator response |

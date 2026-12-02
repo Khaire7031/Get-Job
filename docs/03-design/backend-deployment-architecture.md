@@ -1,5 +1,11 @@
 # Backend deployment architecture
 
+## Owner-approved database target
+
+GJN-DEPLOY-BE-002-A changes the first Render smoke-test target to the existing Neon production branch. This avoids managing another branch on the Free plan. The first service must explicitly use the Spring `production` profile and a separately verified restricted runtime role. The original dedicated staging design below remains reference material for a future environment. The staging profile remains available and its defaults in the Blueprint and image must be overridden explicitly for the approved production-backed service. The existing development and disposable integration targets remain isolated.
+
+Direct use of production removes the staging buffer for schema and role changes. Complete authenticated target verification and read-only inspection before proposing mutations. Keep production health-only, leave startup Flyway disabled, and require owner approval of exact migrations, grants and recovery before applying any changes. [Production preparation](../codex-evidence/GJN-DEPLOY-BE-002-A.md)
+
 Stage A uses HTTPS → Render Docker → dedicated Neon staging PostgreSQL. Render terminates TLS and forwards HTTP to Tomcat. Staging ignores forwarded headers, supports GET/HEAD `/health` and denies other routes at the Spring Security boundary, including requests sent directly to Render. Production keeps its existing health-only policy. Development retains its own routes and local Flyway behavior. Maven targets Java 17.
 
 | Stage | Scope and release condition |

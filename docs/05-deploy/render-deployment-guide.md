@@ -1,5 +1,25 @@
 # Render Stage A deployment guide
 
+For the owner-approved existing production database path, use this guide only after GJN-DEPLOY-BE-002-A clears the database gate. During separately approved GJN-DEPLOY-BE-002-B, explicitly set `SPRING_PROFILES_ACTIVE=production` in the service, which overrides the image default. The current Blueprint still selects staging. Use the manual dashboard path for this milestone, or obtain approval for a production-specific Blueprint change before syncing. Set only the verified production runtime database settings and keep automatic deploys off. [Production database handoff](../codex-evidence/GJN-DEPLOY-BE-002-A.md)
+
+On the authorized Windows owner account, find the exact non-secret settings in `%LOCALAPPDATA%\GetJobNow\production-render-handoff.properties`. The runtime password is encrypted for that Windows user in the adjacent `production-runtime-password.dpapi` file. Keep `PORT` managed by Render. Keep the migration credential, auth configuration and the handoff files out of Git and Render build inputs.
+
+After deployment approval, open the intended Render service in the owner account and focus its masked `DB_PASSWORD` value field. Use a private Windows desktop with clipboard history and cross-device clipboard sync off, and a local Windows PowerShell session without transcription. Run the following block to copy the value without displaying it. Paste it directly into the masked Render field, save the secret, then run `[System.Windows.Clipboard]::Clear()` in that same PowerShell session. Keep the field masked throughout.
+
+```powershell
+Add-Type -AssemblyName PresentationCore
+$path = Join-Path $env:LOCALAPPDATA 'GetJobNow\production-runtime-password.dpapi'
+$encrypted = (Get-Content -Raw -LiteralPath $path).Trim()
+$secret = ConvertTo-SecureString $encrypted
+try {
+    [System.Windows.Clipboard]::SetText([Net.NetworkCredential]::new('', $secret).Password)
+} finally {
+    $secret.Dispose()
+}
+```
+
+The runtime role is scoped to health-only operation. Review exact table permissions before enabling functionality.
+
 This is the procedure for GJN-DEPLOY-BE-002 after owner approval and publication. The first Blueprint sync or creation of a Git-backed web service can deploy. Review the intended commit and complete the [Neon preflight](neon-staging-and-migration-guide.md) first.
 
 | Dashboard setting | Value |

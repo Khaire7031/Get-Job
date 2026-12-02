@@ -1,5 +1,17 @@
 # Neon staging and migration guide
 
+## Existing production target for the first Render service
+
+The owner selected the existing production branch for GJN-DEPLOY-BE-002-A. The dedicated staging procedure below is the earlier design and is reserved for a future owner-approved environment. Do not apply its branch creation or synthetic data workflow to production.
+
+Verify the exact production project, branch ID, non-pooled endpoint, database and both SQL identities before inventorying catalogs. Enforce a read-only transaction and bound statement and lock waits. Inspect application schema, known table aggregates, migration history and effective role permissions. Keep production credentials process-local. Use a separate approved migration credential and retain startup Flyway off. Treat an unexpected history gap, checksum mismatch, populated schema without history or insufficient permissions as a stop condition.
+
+Before any approved write, recheck recovery availability and capture a private pre-change timestamp and sanitized baseline. Assess the effective point-in-time window and operational recovery time with the owner. A restore can supersede intervening writes and requires separate authorization. The approved plan may use an encrypted owner-managed backup if the observed restore window is insufficient. Compare versioned schema metadata and aggregate counts before and after the approved migration.
+
+Run Flyway `info` and `validate` with the approved schema, release-pinned scripts and verified TLS. Use only explicitly approved pending versions, and capture actual results. Preserve SQL files V1–V10. The runtime role needs CONNECT, schema USAGE and only the permissions demonstrated necessary by Hibernate metadata validation for the health-only service. Audit inherited and PUBLIC privileges and exclude schema ownership, DDL, role administration, migration history writes and table mutations. [Production milestone](../codex-evidence/GJN-DEPLOY-BE-002-A.md) · [Flyway validation](https://documentation.red-gate.com/flyway/reference/commands/validate)
+
+The approved production migration applied V1–V10 and post-migration validation passed. `gjn_production_runtime` has CONNECT and schema USAGE, defaults to read-only in `neondb`, and has no table grants. The existing PUBLIC database TEMP grant was observed and left in place. Use the owner-only credential for future separately approved migrations. Review the currently available recovery window before future changes. The pre-change point documented for this run is time-sensitive.
+
 ## Owner preflight for GJN-DEPLOY-BE-002
 
 1. Confirm the project and branch map in the authenticated Neon console against the owner inventory and the [disposable integration plan](../testing/authentication-integration-test-plan.md). Obtain explicit authorization for the new target and each write. The current milestone used the supplied project map and repository documentation. Live mappings remain unverified.

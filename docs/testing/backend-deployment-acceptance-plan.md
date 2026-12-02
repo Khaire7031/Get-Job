@@ -1,5 +1,7 @@
 # Stage A acceptance and traceability
 
+The local disposable checks below remain applicable in isolation. For the production-backed Render smoke test, use the owner-approved `production` profile and restricted runtime role. Production acceptance is limited to approved health and denial checks. Leave synthetic data, wrong-schema and unreachable-database scenarios on disposable infrastructure. [Production preparation](../codex-evidence/GJN-DEPLOY-BE-002-A.md)
+
 | Story and acceptance criterion | Verification and evidence |
 | --- | --- |
 | Owner can deploy a reproducible Java 17 service with an unchanged local default port and an injected host port. | Build wrapper, artifact inspection and configuration test for 3000 and 10000. Java 17 runtime, Docker image, live bind and SIGTERM belong to CI or later approved smoke. |

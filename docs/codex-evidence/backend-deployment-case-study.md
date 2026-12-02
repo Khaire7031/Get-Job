@@ -1,5 +1,11 @@
 # From Local Spring Boot Application to Secure Cloud Deployment Readiness
 
+## Simplifying Cloud Deployment Through Human-Guided Codex Engineering
+
+The first architecture used a dedicated staging branch to isolate schema changes and smoke tests. The owner selected the existing Neon production branch for the initial health-only service to avoid another environment and keep the MVP simpler. Using production removes that isolation for operational mistakes. The controls retained include branch-ID and direct endpoint pinning, verified TLS, read-only catalog inspection, minimum runtime privileges and separate approval for migrations, recovery and deployment. The existing disposable integration workflow remains scoped to its own branch. The [production database milestone](GJN-DEPLOY-BE-002-A.md) records the actual inspection and any remaining gates.
+
+After the owner approved the exact changes, Codex verified the historical recovery position with a timestamped schema read. Flyway applied ten migrations in 63.316 seconds and verified the release checksums. The first runtime role transaction rolled back when Neon rejected the client-generated SCRAM verifier. Codex confirmed the actual state and used Neon's supported setup while login remained disabled. The resulting role passed effective-grant and verified-TLS checks, then started the health-only application in a loopback smoke test. Render service creation and hosted acceptance remain separately gated.
+
 Get Job Now had a live Vercel frontend and a locally verified Spring Boot API. A deployable backend was the next dependency for real browser authentication. The owner limited this milestone to Stage A infrastructure preparation and kept discovery, candidate data and provider traffic behind separate gates.
 
 Render Free provides a Git-backed Docker web service with managed HTTPS and health checks. Neon remains the PostgreSQL provider. A paid always-on tier would offer more predictable capacity. Function-based hosting would require reviewing the Java startup, database pool and multipart limits, while a self-managed VM would add system operations. The chosen plan targets basic staging verification and leaves the workload decision open until peak memory and latency are measured.
