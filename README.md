@@ -34,6 +34,14 @@ For authentication failures, confirm that the role and password belong to the
 selected branch and check for process environment overrides. The SQLite data
 import is a separate step. Keep the original SQLite file and its backup.
 
+## Render staging preparation
+
+Use the [Stage A deployment guide](docs/05-deploy/render-deployment-guide.md)
+and [operational runbook](docs/05-deploy/backend-deployment-runbook.md).
+The `staging` profile serves only GET and HEAD `/health`, validates the
+database schema and leaves Flyway off at startup. Render supplies `PORT`.
+Local development defaults to port 3000.
+
 ## Production runtime and migrations
 
 Set `SPRING_PROFILES_ACTIVE=production` explicitly in the hosting environment

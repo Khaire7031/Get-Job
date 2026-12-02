@@ -24,10 +24,14 @@ class ProductionEndpointGateTest {
     @Autowired private WebApplicationContext context;
 
     @Test
-    void healthIsPublicAndDevelopmentFlagsDoNotEnableAnyProductionEndpoints() throws Exception {
+    void healthIsPublicAndDevelopmentFlagsDoNotEnableOtherEndpoints() throws Exception {
         var mvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
-        mvc.perform(get("/health")).andExpect(status().isOk());
+        mvc.perform(get("/health")).andExpect(status().isOk())
+                .andExpect(content().string("Welcome to GetJobNow Application!"));
+        mvc.perform(head("/health")).andExpect(status().isOk());
+        mvc.perform(get("/health").header("Origin", "https://untrusted.example"))
+                .andExpect(status().isForbidden()).andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
         for (String path : new String[]{"/api/job-posts", "/api/job-posts/sample", "/api/admin/job-posts",
                 "/api/admin/job-posts/sample", "/api/auth/me", "/api/auth/csrf", "/unknown"}) {
             mvc.perform(get(path)).andExpect(status().isUnauthorized())

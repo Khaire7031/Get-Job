@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: get-job-now-backend
+    repo: https://github.com/Khaire7031/Get-Job
+    branch: main
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    autoDeployTrigger: 'off'
+    healthCheckPath: /health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: staging
+      - key: DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false

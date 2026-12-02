@@ -1,0 +1,80 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-verification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check whitespace and sensitive paths
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          base="${PR_BASE:-${PUSH_BASE}}"
+          if [[ -n "$base" && ! "$base" =~ ^0+$ ]]; then
+            git diff --check "$base" HEAD
+          fi
+          if git ls-files | grep -vE '^\.env\.example$' | grep -Ei '(^|/)(\.env[^/]*|credentials\.json|client_secret[^/]*\.json|token\.json|[^/]+\.(p12|pfx|jks|pem|key|sqlite3?|db))$|(^|/)(\.codex-evidence-local|target)(/|$)'; then
+            echo 'Review the tracked sensitive paths above.' >&2
+            exit 1
+          fi
+          if git grep -IlE -e '-----BEGIN [A-Z ]*PRIVATE KEY-----|GOCSPX-[A-Za-z0-9_-]{20,}|1//[A-Za-z0-9_-]{35,}|gh[pousr]_[A-Za-z0-9]{30,}|postgres(ql)?://[^ /:@]+:[^ /@]+@' -- src Dockerfile render.yaml .env.example; then
+            echo 'Potential credentials found in the listed files.' >&2
+            exit 1
+          fi
+          if git ls-files -- api-tests/email | grep -vFx 'api-tests/email/synthetic-resume.pdf' | grep -Eiq '\.(pdf|docx?)$'; then
+            echo 'Only the approved synthetic resume may be tracked in email fixtures.' >&2
+            exit 1
+          fi
+      - name: Verify and package on Java 17
+        run: sh ./mvnw -B -ntp verify
+      - name: Save test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-test-reports
+          retention-days: 14
+          path: |
+            target/surefire-reports/TEST-*.xml
+            target/site/jacoco/
+      - name: Check Render blueprint
+        run: |
+          ruby -ryaml -e '
+            config = YAML.safe_load_file("render.yaml")
+            services = config.fetch("services")
+            service = services.fetch(0)
+            expected = {"type"=>"web", "runtime"=>"docker", "plan"=>"free",
+              "dockerfilePath"=>"./Dockerfile", "name"=>"get-job-now-backend",
+              "repo"=>"https://github.com/Khaire7031/Get-Job", "branch"=>"main",
+              "autoDeployTrigger"=>"off", "healthCheckPath"=>"/health"}
+            abort "Unexpected service configuration" unless config.keys == ["services"] &&
+              services.length == 1 && service.except("envVars") == expected
+            env = [{"key"=>"SPRING_PROFILES_ACTIVE", "value"=>"staging"}] +
+              %w[DB_URL DB_USERNAME DB_PASSWORD].map { |key| {"key"=>key, "sync"=>false} }
+            abort "Unexpected environment settings" unless service.fetch("envVars") == env
+          '
+      - name: Verify Docker build and fail-closed startup
+        run: |
+          docker build -t gjn-backend-ci .
+          test "$(docker image inspect --format '{{.Config.User}}' gjn-backend-ci)" = '10001:10001'
+          if timeout 45s docker run --rm --network none gjn-backend-ci > startup.log 2>&1; then
+            echo 'Container started without deployment configuration.' >&2
+            exit 1
+          fi
+          grep -q 'require DB_URL, DB_USERNAME and DB_PASSWORD' startup.log

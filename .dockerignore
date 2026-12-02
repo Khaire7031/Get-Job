@@ -1,3 +1,11 @@
+# Send only the build inputs.
+**
+!Dockerfile
+!pom.xml
+!mvnw
+!.mvn/wrapper/maven-wrapper.properties
+!src/main/
+!src/main/**
 .git
 .vscode
 target
@@ -28,3 +36,9 @@ api-tests/
 **/logs
 
 /.codex-evidence-local/
+**/.codex-evidence-local
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks

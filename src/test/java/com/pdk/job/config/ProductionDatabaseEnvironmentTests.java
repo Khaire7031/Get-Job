@@ -39,7 +39,8 @@ class ProductionDatabaseEnvironmentTests {
 
     @BeforeEach
     void stageApplicationConfigurationWithAnIsolatedDevelopmentImport() throws IOException {
-        for (String file : new String[]{"application.properties", "application-production.properties"}) {
+        for (String file : new String[]{"application.properties", "application-production.properties",
+                "application-staging.properties"}) {
             try (var source = new ClassPathResource(file).getInputStream()) {
                 Files.copy(source, configDirectory.resolve(file));
             }
@@ -115,10 +116,38 @@ class ProductionDatabaseEnvironmentTests {
     }
 
     @Test
+    void stagingBindsTheHostingPortAndKeepsDatabaseStartupReadOnly() {
+        var settings = new HashMap<>(DEPLOYMENT);
+        settings.put("PORT", "10000");
+        try (var context = launch("staging", settings, "--spring.flyway.enabled=true",
+                "--spring.flyway.clean-disabled=false", "--spring.jpa.hibernate.ddl-auto=update")) {
+            var env = context.getEnvironment();
+            assertEquals("10000", env.getRequiredProperty("server.port"));
+            assertEquals("0.0.0.0", env.getRequiredProperty("server.address"));
+            assertEquals("none", env.getRequiredProperty("server.forward-headers-strategy"));
+            assertEquals("false", env.getRequiredProperty("spring.flyway.enabled"));
+            assertEquals("true", env.getRequiredProperty("spring.flyway.clean-disabled"));
+            assertEquals("validate", env.getRequiredProperty("spring.jpa.hibernate.ddl-auto"));
+            assertFalse(env.containsProperty("spring.config.import"));
+        }
+    }
+
+    @Test
+    void stagingRejectsMissingCredentialsInsecureUrlsAndMixedProfiles() {
+        assertThrows(IllegalStateException.class, () -> launch("staging", Map.of()));
+        var invalid = new HashMap<>(DEPLOYMENT);
+        invalid.put("DB_URL", URL.replace("verify-full", "require"));
+        assertThrows(IllegalStateException.class, () -> launch("staging", invalid));
+        assertThrows(IllegalStateException.class, () -> launch("staging,development", DEPLOYMENT));
+        assertThrows(IllegalStateException.class, () -> launch("staging,production", DEPLOYMENT));
+    }
+
+    @Test
     void defaultDevelopmentKeepsLocalEnvironmentImportAndFlyway() {
         try (var context = launch(null, DEPLOYMENT)) {
             var env = context.getEnvironment();
             assertEquals("development", env.getDefaultProfiles()[0]);
+            assertEquals("3000", env.getRequiredProperty("server.port"));
             assertEquals(isolatedImport, env.getRequiredProperty("spring.config.import"));
             assertEquals("true", env.getRequiredProperty("spring.flyway.enabled"));
             assertEquals(URL, env.getRequiredProperty("spring.datasource.url"));

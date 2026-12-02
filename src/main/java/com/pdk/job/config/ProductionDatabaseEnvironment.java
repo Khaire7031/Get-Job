@@ -30,18 +30,20 @@ public final class ProductionDatabaseEnvironment implements EnvironmentPostProce
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment env, SpringApplication application) {
-        if (!env.acceptsProfiles(Profiles.of("production"))) {
+        boolean staging = env.acceptsProfiles(Profiles.of("staging"));
+        boolean production = env.acceptsProfiles(Profiles.of("production"));
+        if (!staging && !production) {
             return;
         }
-        if (env.acceptsProfiles(Profiles.of("development"))) {
-            throw new IllegalStateException("Production and development profiles cannot be combined.");
+        if ((staging && production) || env.acceptsProfiles(Profiles.of("development"))) {
+            throw new IllegalStateException("Development, staging and production profiles are mutually exclusive.");
         }
         var deployment = env.getPropertySources().get(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
         String url = required(deployment == null ? null : deployment.getProperty("DB_URL"));
         String user = required(deployment.getProperty("DB_USERNAME"));
         String password = required(deployment.getProperty("DB_PASSWORD"));
         if (!VERIFIED_JDBC_URL.matcher(url).matches()) {
-            throw new IllegalStateException("Production DB_URL must use PostgreSQL with verify-full and the Java trust store.");
+            throw new IllegalStateException("Deployment DB_URL must use PostgreSQL with verify-full and the Java trust store.");
         }
 
         Binder binder = Binder.get(env);
@@ -72,7 +74,7 @@ public final class ProductionDatabaseEnvironment implements EnvironmentPostProce
             }
         }
 
-        env.getPropertySources().addFirst(new MapPropertySource("productionDatabaseSafety", Map.of(
+        env.getPropertySources().addFirst(new MapPropertySource("deploymentDatabaseSafety", Map.of(
                 "spring.datasource.url", url,
                 "spring.datasource.username", user,
                 "spring.datasource.password", password,
@@ -83,7 +85,7 @@ public final class ProductionDatabaseEnvironment implements EnvironmentPostProce
 
     private static String required(Object value) {
         if (!(value instanceof String setting) || setting.isBlank()) {
-            throw new IllegalStateException("Production requires DB_URL, DB_USERNAME and DB_PASSWORD in the deployment environment.");
+            throw new IllegalStateException("Staging and production require DB_URL, DB_USERNAME and DB_PASSWORD in the deployment environment.");
         }
         return setting;
     }
@@ -94,13 +96,13 @@ public final class ProductionDatabaseEnvironment implements EnvironmentPostProce
 
     private static void requireDriverProperty(String key, Object value) {
         if (!"connecttimeout".equals(key) || !"15".equals(value)) {
-            throw new IllegalStateException("Production JDBC driver property overrides are prohibited.");
+            throw new IllegalStateException("Deployment JDBC driver property overrides are prohibited.");
         }
     }
 
     private static void requireMatching(Binder binder, String key, String expected) {
         if (binder.bind(key, String.class).map(value -> !expected.equals(value)).orElse(false)) {
-            throw new IllegalStateException("Conflicting production datasource setting: " + key);
+            throw new IllegalStateException("Conflicting deployment datasource setting: " + key);
         }
     }
 }

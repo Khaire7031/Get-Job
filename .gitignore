@@ -72,3 +72,9 @@ refresh-token.*
 logs/
 
 /.codex-evidence-local/
+
+# Email upload fixtures must use the approved synthetic resume.
+/api-tests/email/**/*.[pP][dD][fF]
+/api-tests/email/**/*.[dD][oO][cC]
+/api-tests/email/**/*.[dD][oO][cC][xX]
+!/api-tests/email/synthetic-resume.pdf
