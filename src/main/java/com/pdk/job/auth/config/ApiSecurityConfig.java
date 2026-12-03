@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import com.pdk.job.auth.service.JwtTokens;
 import com.pdk.job.auth.service.RefreshSessions;
+import com.pdk.job.profile.ProfileController;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
@@ -148,6 +149,11 @@ public class ApiSecurityConfig {
             var createJob = paths.matcher(HttpMethod.POST, "/api/job-posts");
             var apply = paths.matcher(HttpMethod.POST, "/email/send");
             var adminJobs = paths.matcher("/api/admin/job-posts/**");
+            boolean profilesEnabled = env.acceptsProfiles(Profiles.of("development & !production & !staging"));
+            var profileGet = paths.matcher(HttpMethod.GET, ProfileController.PATH);
+            var profilePut = paths.matcher(HttpMethod.PUT, ProfileController.PATH);
+            org.springframework.security.web.util.matcher.RequestMatcher profile =
+                    request -> profilesEnabled && (profileGet.matches(request) || profilePut.matches(request));
             http.securityMatcher(new org.springframework.security.web.util.matcher.OrRequestMatcher(
                             paths.matcher("/api/auth/forgot-password"), paths.matcher("/api/auth/resend-reset-otp"),
                             paths.matcher("/api/auth/verify-reset-otp"), paths.matcher("/api/auth/reset-password"),
@@ -155,7 +161,7 @@ public class ApiSecurityConfig {
                             paths.matcher("/api/auth/logout"), paths.matcher("/api/auth/me"),
                             paths.matcher("/api/auth/csrf"), paths.matcher("/api/auth/google"),
                             paths.matcher("/api/auth/google/attempt"), paths.matcher("/api/auth/google/link"),
-                            paths.matcher("/api/auth/google/link/attempt"), createJob, apply, adminJobs))
+                            paths.matcher("/api/auth/google/link/attempt"), createJob, apply, adminJobs, profile))
                     .csrf(config -> config.csrfTokenRepository(csrf)
                             .withObjectPostProcessor(new ObjectPostProcessor<CsrfFilter>() {
                                 @Override
@@ -163,7 +169,8 @@ public class ApiSecurityConfig {
                                     // Keep CSRF enabled on the Google link POSTs even with a bearer token.
                                     filter.setRequireCsrfProtectionMatcher(request ->
                                             CsrfFilter.DEFAULT_CSRF_MATCHER.matches(request)
-                                            && !createJob.matches(request) && !apply.matches(request) && !adminJobs.matches(request));
+                                            && !createJob.matches(request) && !apply.matches(request)
+                                            && !adminJobs.matches(request) && !profile.matches(request));
                                     return filter;
                                 }
                             }))
@@ -181,6 +188,7 @@ public class ApiSecurityConfig {
                         if (!production) {
                             routes.requestMatchers(createJob).hasRole("ADMIN")
                                 .requestMatchers(apply).hasRole("CANDIDATE")
+                                .requestMatchers(profile).hasRole("CANDIDATE")
                                 .requestMatchers(HttpMethod.GET, "/api/admin/job-posts", "/api/admin/job-posts/{id}").hasRole("ADMIN")
                                 .requestMatchers(HttpMethod.HEAD, "/api/admin/job-posts", "/api/admin/job-posts/{id}").hasRole("ADMIN")
                                 .requestMatchers(HttpMethod.POST, "/api/admin/job-posts/import",
@@ -196,6 +204,7 @@ public class ApiSecurityConfig {
                             .bearerTokenResolver(request -> {
                                 String path = request.getRequestURI().substring(request.getContextPath().length());
                                 return createJob.matches(request) || apply.matches(request) || adminJobs.matches(request)
+                                        || profile.matches(request)
                                         || "/api/auth/me".equals(path) || google && List.of(
                                         "/api/auth/google/link", "/api/auth/google/link/attempt").contains(path)
                                         ? bearer.resolve(request) : null;

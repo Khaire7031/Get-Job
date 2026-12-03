@@ -31,6 +31,8 @@ import com.pdk.job.controller.JobImportController;
 import com.pdk.job.dto.JobImport;
 import com.pdk.job.service.JobPostService.JobIngestionService;
 import com.pdk.job.controller.EmailController;
+import com.pdk.job.profile.ProfileController;
+import com.pdk.job.profile.ProfileStore;
 import com.pdk.job.entity.JobPost;
 import com.pdk.job.service.JobPostService.JobPostService;
 import com.pdk.job.service.EmailService.EmailService;
@@ -78,11 +80,12 @@ class TokenSecurityTest {
     @Autowired private EmailService email;
     @Autowired private PasswordRecovery recovery;
     @Autowired private VerificationChallengeService challenges;
+    @Autowired private ProfileStore profiles;
     private MockMvc mvc;
 
     @BeforeEach
     void setup() {
-        reset(sessions, limits, jobs, email, recovery, challenges);
+        reset(sessions, limits, jobs, email, recovery, challenges, profiles);
         when(limits.allowIp(anyString())).thenReturn(true);
         when(limits.allowEmail(any(), anyString())).thenReturn(true);
         mvc = MockMvcBuilders.webAppContextSetup(context)
@@ -184,9 +187,107 @@ class TokenSecurityTest {
 
     private String credential(String role) {
         var user = new AuthenticatedUser(UUID.randomUUID(), "Fictional Candidate", EMAIL, role, true);
+        return credential(user);
+    }
+
+    private String credential(AuthenticatedUser user) {
         var session = UUID.randomUUID();
         when(sessions.currentUser(user.id(), session)).thenReturn(Optional.of(user));
         return "Bearer " + jwt.issue(user.id(), session).getTokenValue();
+    }
+
+    @Test
+    void profileRequiresTheCurrentVerifiedCandidateSession() throws Exception {
+        var path = ProfileController.PATH;
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(put(path).contentType("application/json").content("{}")).andExpect(status().isUnauthorized());
+        var user = account();
+        var inactive = "Bearer " + jwt.issue(user.id(), UUID.randomUUID()).getTokenValue();
+        mvc.perform(get(path).header("Authorization", inactive)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).header("Authorization", credential("ADMIN"))).andExpect(status().isForbidden());
+        mvc.perform(get(path).header("Authorization", credential(
+                new AuthenticatedUser(user.id(), user.fullName(), user.email(), user.role(), false))))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(profiles);
+    }
+
+    @Test
+    void profileEmptyCreateReplaceAndConflictUseTheAuthenticatedOwner() throws Exception {
+        var path = ProfileController.PATH;
+        var user = account();
+        var auth = credential(user);
+        var id = UUID.randomUUID();
+        var firstTag = "\"profile-" + id + "-0\"";
+        var time = java.time.OffsetDateTime.parse("2026-01-01T00:00:00Z");
+        when(profiles.create(eq(user.id()), any()))
+                .thenAnswer(call -> Optional.of(new ProfileStore.Saved(id, time, time, 0, call.getArgument(1))))
+                .thenReturn(Optional.empty());
+        when(profiles.replace(eq(user.id()), eq(id), eq(0L), any()))
+                .thenAnswer(call -> Optional.of(new ProfileStore.Saved(id, time, time, 1, call.getArgument(3))))
+                .thenReturn(Optional.empty());
+        mvc.perform(get(path).header("Authorization", auth)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("ETag", "\"profile-empty\""))
+                .andExpect(jsonPath("$.userId").value(user.id().toString()))
+                .andExpect(jsonPath("$.email").value(EMAIL))
+                .andExpect(jsonPath("$.profileId").isEmpty())
+                .andExpect(jsonPath("$.completionPercentage").value(20))
+                .andExpect(jsonPath("$.missingRequiredFields").value(contains("phone", "resume")));
+        verify(profiles).find(user.id());
+        verifyNoMoreInteractions(profiles);
+
+        mvc.perform(put(path).header("Authorization", auth).contentType("application/json").content("{}"))
+                .andExpect(status().isPreconditionRequired());
+        mvc.perform(profilePut(auth, "\"profile-empty\"", """
+                        {"phone":"+91 (555) 123-4567","experienceLevel":"FRESHER","totalExperienceMonths":0,
+                         "skills":[" Java ","JAVA","SQL"],"certifications":[" Sample ","sample"]}
+                        """))
+                .andExpect(status().isOk()).andExpect(header().string("ETag", firstTag))
+                .andExpect(jsonPath("$.profile.phone").value("+915551234567"))
+                .andExpect(jsonPath("$.profile.skills").value(contains("Java", "SQL")))
+                .andExpect(jsonPath("$.profile.certifications").value(hasSize(1)))
+                .andExpect(jsonPath("$.profile.certifications[0]").value("Sample"))
+                .andExpect(jsonPath("$.completionPercentage").value(60))
+                .andExpect(jsonPath("$.profileReady").value(true))
+                .andExpect(jsonPath("$.applicationReady").value(false));
+        mvc.perform(profilePut(auth, "\"profile-empty\"", "{}")).andExpect(status().isPreconditionFailed());
+        mvc.perform(profilePut(auth, firstTag, "{}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.profile.phone").isEmpty())
+                .andExpect(jsonPath("$.profile.skills").isEmpty())
+                .andExpect(jsonPath("$.profile.certifications").isEmpty());
+        mvc.perform(profilePut(auth, firstTag, "{}")).andExpect(status().isPreconditionFailed());
+        mvc.perform(profilePut(credential("CANDIDATE"), firstTag, "{}")).andExpect(status().isPreconditionFailed());
+    }
+
+    @Test
+    void profileRejectsInvalidValuesUnknownFieldsAndOversizedRequests() throws Exception {
+        var auth = credential("CANDIDATE");
+        var empty = "\"profile-empty\"";
+        for (String body : List.of("{\"userId\":\"someone-else\"}", "{\"email\":null}",
+                "{\"skills\":[],\"skills\":[]}", "{} {}", "{\"role\":\"ADMIN\"}")) {
+            mvc.perform(profilePut(auth, empty, body))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("invalid_request"));
+        }
+        var body = """
+                {"phone":"5554567890","graduationYear":1850,"experienceLevel":"FRESHER","totalExperienceMonths":1,
+                 "linkedin":"https://linkedin.com.example/test","github":"https://user@github.com/test",
+                 "portfolio":"javascript:alert(1)","skills":[%s],"experienceSummary":"%s"}
+                """.formatted(String.join(",", java.util.Collections.nCopies(31, "\"Java\"")), "x".repeat(501));
+        mvc.perform(profilePut(auth, empty, body))
+                .andExpect(status().isBadRequest())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(jsonPath("$.code").value("invalid_fields"))
+                .andExpect(jsonPath("$.errors[*].field").value(containsInAnyOrder("phone", "graduationYear",
+                        "totalExperienceMonths", "linkedin", "github", "portfolio", "skills", "experienceSummary")));
+        mvc.perform(profilePut(auth, empty, " ".repeat(128 * 1024 + 1))).andExpect(status().is(413));
+        verifyNoInteractions(profiles);
+    }
+
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder profilePut(
+            String auth, String tag, String body) {
+        return put(ProfileController.PATH).header("Authorization", auth).header("If-Match", tag)
+                .contentType("application/json").content(body);
     }
 
     @Test
@@ -572,7 +673,8 @@ class TokenSecurityTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({ApiSecurityConfig.class, TokenController.class, PasswordRecoveryController.class, ApiExceptionHandler.class, JobPostController.class, JobImportController.class, EmailController.class})
+    @Import({ApiSecurityConfig.class, TokenController.class, PasswordRecoveryController.class, ApiExceptionHandler.class,
+            JobPostController.class, JobImportController.class, EmailController.class, ProfileController.class})
     static class Web {
         @Bean RefreshSessions refreshSessions() { return mock(RefreshSessions.class); }
         @Bean PasswordRecovery passwordRecovery() { return mock(PasswordRecovery.class); }
@@ -583,6 +685,7 @@ class TokenSecurityTest {
         @Bean JsonMapper jsonMapper() { return JsonMapper.builder().build(); }
         @Bean JobPostService jobPostService() { return mock(JobPostService.class); }
         @Bean EmailService emailService() { return mock(EmailService.class); }
+        @Bean ProfileStore profileStore() { return mock(ProfileStore.class); }
         @Bean JwtTokens jwtTokens() {
             var clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
             return new JwtTokens(clock, Base64.getEncoder().encodeToString(new byte[32]), "",

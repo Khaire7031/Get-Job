@@ -26,6 +26,8 @@ import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import com.pdk.job.dto.CreateJobRequest;
 import com.pdk.job.dto.JobStatusRequest.Status;
 import com.pdk.job.entity.JobPost;
+import com.pdk.job.profile.ProfileFields;
+import com.pdk.job.profile.ProfileStore;
 import com.pdk.job.repository.JobPostRepository;
 import com.pdk.job.service.JobPostService.JobPostService;
 import tools.jackson.databind.json.JsonMapper;
@@ -135,9 +137,84 @@ class AuthPostgresIT {
     }
 
     @Test
+    @Timeout(120)
+    void candidateProfilesUpgradeFromV10AndUseAtomicOwnerScopedWrites() throws Exception {
+        String upgradeSchema = fixture.newSchema();
+        fixture.create(admin, upgradeSchema);
+        try (var pool = fixture.pool(upgradeSchema)) {
+            fixture.flyway(pool, upgradeSchema, "10").migrate();
+            var upgrade = JdbcClient.create(pool);
+            UUID owner = UUID.randomUUID();
+            UUID other = UUID.randomUUID();
+            for (UUID user : List.of(owner, other)) {
+                upgrade.sql("""
+                        INSERT INTO users (id, full_name, email, normalized_email, role, status, email_verified_at)
+                        VALUES (:id, 'Synthetic Candidate', :email, :email, 'CANDIDATE', 'ACTIVE', now())
+                        """).param("id", user).param("email", user + "@example.invalid").update();
+            }
+            assertFalse(upgrade.sql("SELECT to_regclass('candidate_profiles') IS NOT NULL").query(Boolean.class).single());
+            var factory = new DatabaseConfig().entityManagerFactory(pool);
+            factory.setPackagesToScan("com.pdk.job");
+            try {
+                factory.afterPropertiesSet();
+                assertNotNull(factory.getObject());
+            } finally {
+                factory.destroy();
+            }
+
+            var latest = fixture.flyway(pool, upgradeSchema, null);
+            assertEquals(1, latest.migrate().migrationsExecuted);
+            latest.validate();
+            assertEquals("11", latest.info().current().getVersion().getVersion());
+            var mapper = JsonMapper.builder().build();
+            var store = new ProfileStore(upgrade, mapper);
+            var fields = mapper.readValue("""
+                    {"phone":"+915551234567","experienceLevel":"FRESHER","totalExperienceMonths":0,
+                     "skills":["Java"],"certifications":["Sample"]}
+                    """, ProfileFields.class);
+            assertTrue(store.find(owner).isEmpty());
+            assertEquals(0, upgrade.sql("SELECT count(*) FROM candidate_profiles").query(Integer.class).single());
+
+            var creates = race(() -> store.create(owner, fields), () -> store.create(owner, fields));
+            assertEquals(1, creates.stream().filter(java.util.Optional::isPresent).count());
+            var saved = store.find(owner).orElseThrow();
+            assertEquals(fields, saved.fields());
+            assertEquals(0L, saved.version());
+            assertTrue(store.find(other).isEmpty());
+            assertTrue(store.replace(other, saved.id(), 0, fields).isEmpty());
+
+            var cleared = mapper.readValue("""
+                    {"currentLocation":"Pune","skills":[],"certifications":[]}
+                    """, ProfileFields.class);
+            var updates = race(() -> store.replace(owner, saved.id(), 0, cleared),
+                    () -> store.replace(owner, saved.id(), 0, fields));
+            assertEquals(1, updates.stream().filter(java.util.Optional::isPresent).count());
+            assertTrue(store.replace(owner, saved.id(), 0, fields).isEmpty());
+            var replaced = store.replace(owner, saved.id(), 1, cleared).orElseThrow();
+            assertEquals(cleared, replaced.fields());
+            assertEquals(saved.createdAt(), replaced.createdAt());
+            assertFalse(replaced.updatedAt().isBefore(saved.updatedAt()));
+            assertEquals(2L, replaced.version());
+
+            assertThrows(DataIntegrityViolationException.class, () -> store.create(UUID.randomUUID(), fields));
+            assertThrows(DataIntegrityViolationException.class, () -> upgrade.sql("""
+                    INSERT INTO candidate_profiles (id, user_id) VALUES (:id, :user)
+                    """).param("id", UUID.randomUUID()).param("user", owner).update());
+            assertThrows(DataIntegrityViolationException.class, () -> upgrade.sql("""
+                    UPDATE candidate_profiles SET total_experience_months = -1 WHERE user_id = :user
+                    """).param("user", owner).update());
+            assertEquals(1, upgrade.sql("SELECT count(*) FROM candidate_profiles").query(Integer.class).single());
+            upgrade.sql("DELETE FROM users WHERE id = :id").param("id", owner).update();
+            assertTrue(store.find(owner).isEmpty());
+        } finally {
+            fixture.drop(admin, upgradeSchema);
+        }
+    }
+
+    @Test
     @Timeout(120) // This case performs two Flyway runs over the remote link.
     void freshMigrationAndUpgradeFromPopulatedV1() {
-        assertEquals(10, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
+        assertEquals(11, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
                 .query(Integer.class).single());
         assertEquals(1, db.sql("""
                 SELECT count(*) FROM pg_attribute
@@ -180,7 +257,7 @@ class AuthPostgresIT {
             latest.validate();
             assertEquals("Synthetic legacy job", upgrade.sql("SELECT job_title FROM job_posts WHERE id = :id")
                     .param("id", job).query(String.class).single());
-            assertEquals("10", latest.info().current().getVersion().getVersion());
+            assertEquals("11", latest.info().current().getVersion().getVersion());
         } finally {
             fixture.drop(admin, upgradeSchema);
         }

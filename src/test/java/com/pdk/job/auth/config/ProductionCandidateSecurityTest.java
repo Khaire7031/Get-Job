@@ -6,6 +6,7 @@ import com.pdk.job.auth.service.AuthRateLimiter;
 import com.pdk.job.auth.service.JwtTokens;
 import com.pdk.job.auth.service.RefreshSessions;
 import com.pdk.job.controller.BaseController;
+import com.pdk.job.profile.ProfileController;
 import jakarta.servlet.Filter;
 import java.time.Clock;
 import java.time.Duration;
@@ -67,6 +68,8 @@ class ProductionCandidateSecurityTest {
         when(sessions.currentUser(user, session)).thenReturn(Optional.of(
                 new AuthenticatedUser(user, "Example", "candidate@example.invalid", "CANDIDATE", true)));
         mvc.perform(get("/api/auth/me").header("Authorization", header)).andExpect(status().isOk());
+        mvc.perform(get(ProfileController.PATH).header("Authorization", header)).andExpect(status().isUnauthorized());
+        mvc.perform(put(ProfileController.PATH).header("Authorization", header)).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/admin/job-posts").header("Authorization", header)).andExpect(status().isForbidden());
         mvc.perform(post("/email/send").header("Authorization", header)).andExpect(status().isForbidden());
         when(sessions.currentUser(user, session)).thenReturn(Optional.of(

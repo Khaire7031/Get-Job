@@ -12,7 +12,7 @@ This is the backend handoff for GJN-INT-002-B. Production currently has a health
 | Hosted | `https://get-job-now-frontend.vercel.app` | `https://get-job-gm3j.onrender.com` over verified HTTPS |
 | Future domain | Explicitly approved HTTPS frontend origin | Deployment-configured backend destination |
 
-Use relative paths. Preserve `/health`, `/api/auth/**`, `/api/job-posts` and descendants, `/api/admin/job-posts` and descendants, and `/email/send` exactly when forwarded. Place these routes before the SPA fallback. In a health-only hosted smoke test, expose only the approved GET/HEAD health path through the frontend proxy. Configure development proxy targets per environment. The HTTP loopback hop does not itself make the backend perceive HTTPS. A health-only local check may use HTTP, while browser authentication acceptance needs HTTPS and verified browser cookie behavior.
+Use relative paths. Preserve `/health`, `/api/auth/**`, `/api/candidates/me/profile`, `/api/job-posts` and descendants, `/api/admin/job-posts` and descendants, and `/email/send` exactly when forwarded. Place these routes before the SPA fallback. In a health-only hosted smoke test, expose only the approved GET/HEAD health path through the frontend proxy. Configure development proxy targets per environment. The HTTP loopback hop does not itself make the backend perceive HTTPS. A health-only local check may use HTTP, while browser authentication acceptance needs HTTPS and verified browser cookie behavior.
 
 The backend allows zero cross-origin browser origins and disables credentialed CORS. The trusted *browser* origin is the single configured frontend origin for the environment. There is no backend CORS allowlist entry required for truly same-origin browser traffic. Do not reflect Origin, automatically trust preview domains, strip Origin to suppress checks, or add credentialed wildcard CORS. Google additionally requires an explicit Origin, `request.isSecure()`, and matching effective scheme, host and port. If the proxy preserves the browser Origin while the API sees only the upstream hostname or HTTP scheme, Spring can reject legitimate requests. Rewriting Host for upstream routing does not solve browser origin validation.
 
@@ -67,6 +67,87 @@ All paths are exact as shown. **JSON** means `application/json`, with fields req
 | POST /email/send | Multipart, exactly one JSON application and one PDF resume | Candidate bearer, signed-in email must match | 200 text/plain `Application email sent successfully!` | 400 input, 404 job, 413 size, 415 format/media, 422 job details, 502 unconfirmed delivery, 503 unavailable |
 
 HEAD reads have no response body. All admin job and application routes use bearer authorization and are exempt from the CSRF token check. Protected routes can additionally return security 401 or 403. JSON parsing or content negotiation may reject a request before controller validation. Production security blocks all non-health business routes before normal route handling. GJN-DEPLOY-BE-002-C records the prior sampled live acceptance and its outstanding gates.
+
+### Candidate profile (GJN-PROFILE-002)
+
+| Method and path | Body | Success |
+| --- | --- | --- |
+| GET `/api/candidates/me/profile` | None | `200` with profile JSON and its `ETag`. Before the first save, metadata is null, editable scalars are null, arrays are empty and the ETag is `"profile-empty"`. Reading does not create a row. |
+| PUT `/api/candidates/me/profile` | Editable fields as a JSON object, with `If-Match` set to the last returned ETag | `200` with the saved JSON and a new `ETag`. Use the quoted empty tag for the first save. |
+
+Both routes require a development JWT session for an active, verified candidate. Send `Authorization: Bearer <accessToken>` through the same-origin proxy. PUT also requires `Content-Type: application/json`. These bearer routes use no CSRF token or refresh cookie. Forward `If-Match` and preserve `ETag` and `Cache-Control: no-store`. Keep profile state private to the signed-in candidate.
+
+Example PUT body:
+
+```json
+{
+  "phone": "+91 55512 34567",
+  "currentLocation": "Pune",
+  "experienceLevel": "FRESHER",
+  "totalExperienceMonths": 0,
+  "skills": ["Java", "SQL"],
+  "github": "https://github.com/example"
+}
+```
+
+Example response with `ETag: "profile-756857d0-6785-4bbd-9da8-d3eb5cbdfcf6-0"`:
+
+```json
+{
+  "profileId": "756857d0-6785-4bbd-9da8-d3eb5cbdfcf6",
+  "userId": "71fafd0c-f587-425e-90d2-bca01b12180b",
+  "fullName": "Example Candidate",
+  "email": "candidate@example.invalid",
+  "profile": {
+    "phone": "+915551234567",
+    "currentLocation": "Pune",
+    "highestQualification": null,
+    "degree": null,
+    "institution": null,
+    "graduationYear": null,
+    "experienceLevel": "FRESHER",
+    "totalExperienceMonths": 0,
+    "currentCompany": null,
+    "currentDesignation": null,
+    "skills": ["Java", "SQL"],
+    "experienceSummary": null,
+    "certifications": [],
+    "linkedin": null,
+    "github": "https://github.com/example",
+    "portfolio": null,
+    "leetcode": null,
+    "hackerrank": null,
+    "geeksforgeeks": null
+  },
+  "createdAt": "2026-12-03T10:00:00Z",
+  "updatedAt": "2026-12-03T10:00:00Z",
+  "version": 0,
+  "completionPercentage": 70,
+  "missingRequiredFields": ["resume"],
+  "profileReady": true,
+  "resumeAvailable": false,
+  "applicationReady": false
+}
+```
+
+All editable fields are optional. PUT replaces them in full. Omit a field or send null to clear it. Blank scalar strings become null. For `skills` and `certifications`, omitted, null and empty values all produce empty arrays. Strings are trimmed. List entries must be nonblank and are deduplicated case-insensitively, retaining the first spelling and position. Render profile text as plain text. The profile ID and user ID are UUID strings. Account name and verified email come from the current account. Timestamps are ISO 8601 strings. Version starts at zero and increases on each successful save. Treat the ETag as opaque.
+
+| Editable fields | Type and limits |
+| --- | --- |
+| `phone` | String, up to 32 characters before normalization. Starts with `+` and accepts spaces, parentheses, periods and dashes as separators. Stored as `+` and 7–15 digits starting with a nonzero digit. |
+| `currentLocation`, `degree`, `currentCompany`, `currentDesignation` | String, up to 150 characters each |
+| `highestQualification`, `institution`, `experienceSummary` | String, up to 100, 200 and 500 characters respectively |
+| `graduationYear` | Integer from 1900 to the current UTC year plus 10 |
+| `experienceLevel`, `totalExperienceMonths` | `FRESHER` or `EXPERIENCED` and an integer from 0 to 720. When both are supplied, freshers use zero and experienced candidates use a positive value. Employer fields are optional for both. |
+| `skills`, `certifications` | String arrays with at most 30 and 10 entries, with 60 and 150 characters per entry respectively. Limits apply before deduplication. |
+| `linkedin`, `github`, `leetcode`, `hackerrank`, `geeksforgeeks` | HTTPS URL strings, up to 2,048 characters, on `linkedin.com`, `github.com`, `leetcode.com`, `hackerrank.com`, and `geeksforgeeks.org` respectively or their subdomains. Use the default HTTPS port. |
+| `portfolio` | HTTPS URL string, up to 2,048 characters, with a valid host and optional port |
+
+Text limits count UTF-16 code units after trimming. Control characters and URLs with embedded credentials are rejected. URLs are stored for reuse without fetching them. The request is limited to 128 KiB.
+
+Completion adds 10 percentage points for each of the following: valid account name, verified account email, phone, location, qualification or degree, institution or graduation year, experience level or months, any skill, experience summary or any certification, and any professional link. Employment fields do not affect completion. The score measures profile detail only. `missingRequiredFields` lists any missing `fullName`, `email`, and `phone`, then `resume`. `profileReady` means the name, verified email and phone are available. Both `resumeAvailable` and `applicationReady` are false until resume management is implemented.
+
+Errors use `application/problem+json` with a `code`. A `400 invalid_fields` response includes `errors`, for example `[{"field":"skills[0]","message":"Supply a nonblank text item."}]`. Other errors include `400 invalid_request` for malformed JSON, duplicate keys or unsupported fields such as `userId`, `400 invalid_profile_version` for weak, wildcard, malformed or multiple validators, `401 authentication_required` for missing or inactive authentication, `403 forbidden` for disallowed access, `413 profile_too_large`, `415 unsupported_media_type`, and `428 profile_version_required` when `If-Match` is absent. On `412 profile_version_stale`, reload and reconcile local edits before resubmitting. Concurrent first saves can produce one `200` and one `412`.
 
 ### Fields and validation
 

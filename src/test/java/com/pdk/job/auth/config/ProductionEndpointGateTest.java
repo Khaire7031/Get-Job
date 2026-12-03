@@ -1,6 +1,8 @@
 package com.pdk.job.auth.config;
 
 import com.pdk.job.controller.BaseController;
+import com.pdk.job.profile.ProfileController;
+import com.pdk.job.profile.ProfileStore;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,11 +47,15 @@ class ProductionEndpointGateTest {
             mvc.perform(post(path)).andExpect(status().isUnauthorized());
         }
         mvc.perform(put("/api/admin/job-posts/sample/public-content")).andExpect(status().isUnauthorized());
+        mvc.perform(get(ProfileController.PATH)).andExpect(status().isUnauthorized());
+        mvc.perform(put(ProfileController.PATH)).andExpect(status().isUnauthorized());
+        org.junit.jupiter.api.Assertions.assertTrue(context.getBeansOfType(ProfileController.class).isEmpty());
+        org.junit.jupiter.api.Assertions.assertTrue(context.getBeansOfType(ProfileStore.class).isEmpty());
     }
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({ApiSecurityConfig.class, BaseController.class})
+    @Import({ApiSecurityConfig.class, BaseController.class, ProfileController.class, ProfileStore.class})
     static class Web {
     }
 }
