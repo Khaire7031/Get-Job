@@ -1,6 +1,8 @@
 package com.pdk.job.controller;
 
 import java.time.LocalDateTime;
+import java.time.Instant;
+import com.pdk.job.dto.PublicJob;
 import java.util.List;
 import java.util.UUID;
 
@@ -37,7 +39,13 @@ class JobPostControllerTest {
 
     @Test
     void createsJobAndReturnsCompleteResponseContract() throws Exception {
-        when(service.createJobPost(any(JobPostRequestDTO.class))).thenReturn(job());
+        var draft = job();
+        draft.setStatus("DRAFT");
+        draft.setPublishedAt(null);
+        draft.setPublicVisibleAt(null);
+        draft.setPublicJobDescription(null);
+        draft.setPublicApplicationInstructions(null);
+        when(service.createJobPost(any(JobPostRequestDTO.class))).thenReturn(draft);
 
         mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -57,7 +65,8 @@ class JobPostControllerTest {
                           "keySkills":"[\\"Java\\"]","hashtags":"[]","hrName":null,"hrFirstName":null,
                           "hrLastName":null,"hrDesignation":null,"hrLinkedinUrl":null,"hrEmail":null,
                           "additionalContacts":"[]","applicationEmail":null,"applicationUrl":null,
-                          "applicationInstructions":null,"applicationDeadline":null,"status":"ACTIVE",
+                          "applicationInstructions":null,"applicationDeadline":null,"status":"DRAFT",
+                          "publishedAt":null,"publicVisibleAt":null,"earlyAccess":false,"publiclyDiscoverable":false,
                           "createdAt":"2025-01-02T03:04:05","updatedAt":"2025-01-02T03:04:05"
                         }
                         """, JsonCompareMode.STRICT));
@@ -67,7 +76,7 @@ class JobPostControllerTest {
 
     @Test
     void listsJobsAsJsonArray() throws Exception {
-        when(service.getAllJobPosts()).thenReturn(List.of(job()));
+        list(job());
 
         mvc.perform(get(PATH)).andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
@@ -76,7 +85,7 @@ class JobPostControllerTest {
     }
 
     @Test
-    void suppressesContactLikeLabelsAndNonPublicVisibility() throws Exception {
+    void suppressesContactLikeLabels() throws Exception {
         var publicJob = job();
         publicJob.setVisibility("ANYONE");
         publicJob.setJobTitle("Reach recruiter@example.com");
@@ -93,7 +102,7 @@ class JobPostControllerTest {
         hidden.setVisibility("PRIVATE");
         var legacy = job();
         legacy.setVisibility(" ");
-        when(service.getAllJobPosts()).thenReturn(List.of(publicJob, second, hidden, legacy));
+        list(publicJob, second, legacy);
         mvc.perform(get(PATH)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(3))
                 .andExpect(jsonPath("$[0].jobTitle").isEmpty()).andExpect(jsonPath("$[0].companyName").isEmpty())
@@ -102,18 +111,18 @@ class JobPostControllerTest {
 
     @Test
     void retrievesJobByUuid() throws Exception {
-        when(service.getJobPostById(ID)).thenReturn(job());
+        detail(job());
 
         mvc.perform(get(PATH + "/{id}", ID)).andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.id").value(ID.toString()));
-        verify(service).getJobPostById(ID);
+        verify(service).publicDetail(ID);
     }
 
     @Test
     void returnsProblemDetailForUnknownUuid() throws Exception {
         String message = "The requested job could not be found.";
-        when(service.getJobPostById(ID)).thenThrow(new ApiFailure(404, "job_not_found", message));
+        when(service.publicDetail(ID)).thenThrow(new ApiFailure(404, "job_not_found", message));
 
         mvc.perform(get(PATH + "/{id}", ID)).andExpect(status().isNotFound())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
@@ -170,7 +179,13 @@ class JobPostControllerTest {
 
         @Test
     void acceptsOptionalContactFieldsWhenValid() throws Exception {
-        when(service.createJobPost(any(JobPostRequestDTO.class))).thenReturn(job());
+        var draft = job();
+        draft.setStatus("DRAFT");
+        draft.setPublishedAt(null);
+        draft.setPublicVisibleAt(null);
+        draft.setPublicJobDescription(null);
+        draft.setPublicApplicationInstructions(null);
+        when(service.createJobPost(any(JobPostRequestDTO.class))).thenReturn(draft);
         mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content("""
                 {"jobTitle":"Engineer","companyName":"Example Labs","hrEmail":"recruiter@example.com",
                  "applicationEmail":"applications@example.com","applicationUrl":"https://example.com/apply",
@@ -201,10 +216,10 @@ class JobPostControllerTest {
         job.setHrLinkedinUrl("https://www.linkedin.com/in/morgan-example/");
         job.setAdditionalContacts("[{\"name\":\"Morgan Example\",\"email\":\"recruiter@example.invalid\"}]");
         job.setKeySkills("[\"Java\",\"Morgan Example\",\"jordan@example.invalid\",\"555 123 4567\",\"C++\",\"t.me/example\"]");
-        when(service.getJobPostById(ID)).thenReturn(job);
-        when(service.getAllJobPosts()).thenReturn(List.of(job));
+        detail(job);
+        list(job);
 
-        String detail = mvc.perform(get(PATH + "/{id}", ID)).andExpect(status().isOk())
+        mvc.perform(get(PATH + "/{id}", ID)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.companyLinkedinUrl").value(job.getCompanyLinkedinUrl()))
                 .andExpect(jsonPath("$.location").value("Remote"))
                 .andExpect(jsonPath("$.workMode").value("Hybrid"))
@@ -223,18 +238,17 @@ class JobPostControllerTest {
                 .andExpect(jsonPath("$.additionalContacts").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.originalPostText").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.hrLinkedinUrl").doesNotHaveJsonPath())
-                .andReturn().getResponse().getContentAsString();
+                .andExpect(jsonPath("$.hrEmail").doesNotHaveJsonPath());
 
-        mvc.perform(get(PATH)).andExpect(content().json("[" + detail + "]", JsonCompareMode.STRICT));
+        mvc.perform(get(PATH)).andExpect(jsonPath("$[0].id").value(ID.toString()))
+                .andExpect(jsonPath("$[0].hrEmail").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$[0].publicJobDescription").doesNotHaveJsonPath());
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"DRAFT", "CLOSED", "EXPIRED", "ARCHIVED", "legacy"})
-    void hidesUnavailableStatusesOnBothPublicRoutes(String state) throws Exception {
-        var job = job();
-        job.setStatus(state);
-        when(service.getJobPostById(ID)).thenReturn(job);
-        when(service.getAllJobPosts()).thenReturn(List.of(job));
+    @Test
+    void returnsNotFoundForUnavailableDetail() throws Exception {
+        when(service.publicDetail(ID)).thenThrow(new ApiFailure(404, "job_not_found", "Job unavailable."));
+        list();
         mvc.perform(get(PATH + "/{id}", ID)).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("job_not_found"));
         mvc.perform(get(PATH)).andExpect(content().json("[]", JsonCompareMode.STRICT));
@@ -242,6 +256,7 @@ class JobPostControllerTest {
 
     @Test
     void handlesConditionalAdminReplacementStatusAndArchive() throws Exception {
+        when(service.now()).thenReturn(Instant.parse("2025-01-05T03:04:05Z"));
         String path = "/api/admin/job-posts/" + ID;
         var replaced = job();
         replaced.setVersion(3);
@@ -249,6 +264,7 @@ class JobPostControllerTest {
         archived.setStatus("ARCHIVED");
         archived.setVersion(4);
         when(service.getJobPostById(ID)).thenReturn(archived);
+        when(service.publicDetail(ID)).thenThrow(new ApiFailure(404, "job_not_found", "Job unavailable."));
         when(service.replaceJob(eq(ID), eq(2L), any())).thenReturn(replaced);
         when(service.changeStatus(ID, 3, com.pdk.job.dto.JobStatusRequest.Status.ARCHIVED)).thenReturn(archived);
         when(service.changeStatus(ID, 4, com.pdk.job.dto.JobStatusRequest.Status.ARCHIVED)).thenReturn(archived);
@@ -326,7 +342,7 @@ class JobPostControllerTest {
         job.setPostUrl("https://www.linkedin.com/jobs/view/1234567890/");
         job.setKeySkills("{legacy unavailable");
         job.setApplicationDeadline("Contact the recruiter");
-        when(service.getJobPostById(ID)).thenReturn(job);
+        detail(job);
 
         mvc.perform(get(PATH + "/{id}", ID)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.postUrl").value(job.getPostUrl()))
@@ -352,11 +368,38 @@ class JobPostControllerTest {
         var job = job();
         job.setPostUrl(url);
         job.setKeySkills("[\"Java\",\"C a l l 555 123 4567\",\"email example at example dot invalid\"]");
-        when(service.getJobPostById(ID)).thenReturn(job);
+        detail(job);
         mvc.perform(get(PATH + "/{id}", ID)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.postUrl").isEmpty())
                 .andExpect(jsonPath("$.keySkills.length()").value(1))
                 .andExpect(jsonPath("$.keySkills[0]").value("Java"));
+    }
+
+    @Test
+    void sendsTimeSensitiveHeadersForAnUnlistedJob() throws Exception {
+        var early = job();
+        when(service.publicDetail(ID)).thenReturn(PublicJob.detail(early, early.getPublishedAt()));
+        list();
+        mvc.perform(get(PATH + "/{id}", ID)).andExpect(status().isOk())
+                .andExpect(header().string("X-Robots-Tag", "noindex, nofollow"))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.earlyAccess").value(true))
+                .andExpect(jsonPath("$.indexingEligible").value(false));
+        mvc.perform(get(PATH)).andExpect(header().string("X-Total-Count", "0"))
+                .andExpect(header().string("Cache-Control", "no-store"));
+        detail(early);
+        mvc.perform(get(PATH + "/{id}", ID)).andExpect(header().doesNotExist("X-Robots-Tag"))
+                .andExpect(jsonPath("$.indexingEligible").value(true));
+    }
+
+    private void list(JobPost... jobs) {
+        var publicJobs = java.util.Arrays.stream(jobs)
+                .map(job -> PublicJob.summary(job, job.getPublicVisibleAt())).toList();
+        when(service.discover(0, 50)).thenReturn(new JobPostService.Discovery(publicJobs, publicJobs.size()));
+    }
+
+    private void detail(JobPost job) {
+        when(service.publicDetail(ID)).thenAnswer(call -> PublicJob.detail(job, job.getPublicVisibleAt()));
     }
 
     private JobPost job() {
@@ -367,6 +410,10 @@ class JobPostControllerTest {
         job.setHashtags("[]");
         job.setAdditionalContacts("[]");
         job.setStatus("ACTIVE");
+        job.setPublishedAt(Instant.parse("2025-01-02T03:04:05Z"));
+        job.setPublicVisibleAt(Instant.parse("2025-01-05T03:04:05Z"));
+        job.setPublicJobDescription("Build Spring services.");
+        job.setPublicApplicationInstructions("Submit a resume.");
         job.setCreatedAt(LocalDateTime.of(2025, 1, 2, 3, 4, 5));
         job.setUpdatedAt(job.getCreatedAt());
         return job;

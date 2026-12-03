@@ -53,9 +53,9 @@ All paths are exact as shown. **JSON** means `application/json`, with fields req
 | POST /api/auth/resend-reset-otp | JSON email | CSRF pair and recovery browser cookie for actual resend | Generic 202 notice | 400 input, 503 auth unavailable |
 | POST /api/auth/verify-reset-otp | JSON email, otp | CSRF pair and recovery browser cookie | 200 notice, reset authorization cookie | 400 OTP format, 401 invalid proof, 503 auth unavailable |
 | POST /api/auth/reset-password | JSON newPassword | CSRF pair and both recovery cookies | 200 notice, clears recovery cookies and revokes sessions | 400 password input/reuse, 401 invalid proof, 503 auth unavailable |
-| GET or HEAD /api/job-posts | No body | Public development | 200 PublicJob array on GET | Profile gate when disabled |
+| GET or HEAD /api/job-posts | Optional zero-based page and size query parameters | Public development | 200 PublicJob array on GET and X-Total-Count | 400 invalid pagination, profile gate when disabled |
 | GET or HEAD /api/job-posts/{id} | UUID path | Public development | 200 PublicJob detail on GET | 404 missing or hidden, 400 malformed UUID |
-| POST /api/job-posts | JSON JobWrite plus optional status ACTIVE or DRAFT, default ACTIVE | Admin bearer | 201 AdminJob and ETag | 400 input, 409 duplicate, 422 publication rules |
+| POST /api/job-posts | JSON JobWrite plus optional status DRAFT | Admin bearer | 201 AdminJob and ETag | 400 input, 409 duplicate, 422 publication rules |
 | GET or HEAD /api/admin/job-posts | No body | Admin bearer | 200 AdminJob array on GET | Security gate |
 | GET or HEAD /api/admin/job-posts/{id} | UUID path | Admin bearer | 200, AdminJob on GET, ETag | 400 invalid UUID, 404 missing |
 | PUT /api/admin/job-posts/{id} | JSON JobWrite and If-Match | Admin bearer | 200 AdminJob and ETag | 400, 404, 409, 412, 422, 428 as applicable |
@@ -153,10 +153,47 @@ Errors use `application/problem+json` with a `code`. A `400 invalid_fields` resp
 
 - Auth emails are validated and normalized. Send strings only and retain leading zeros in six-digit OTP and Google mailbox code. Registration full name is nonblank and at most 120 characters. Registration and reset passwords use a default minimum of 12, maximum 128 Unicode code points and 512 UTF-8 bytes, with control characters rejected. The Google credential is the ID token from Google Identity Services, bound to the fresh backend nonce and the matching attempt cookie. Account linking also proves the current password. Use the current attempt when submitting mailbox proof.
 - **JobWrite** requires companyName and jobTitle. Optional single-line strings (up to 240) are sourcePlatform, postedByName, postedByDesignation, postedDateText, visibility, location, workMode, employmentType, experience, salary, domain, project, hrName, hrFirstName, hrLastName, hrDesignation and applicationDeadline. Optional long text (up to 30,000) is originalPostText, jobDescription and applicationInstructions. Optional validated URLs (up to 2,048) are postUrl, postImageUrl, postedByLinkedin, postedByImageUrl, companyLinkedinUrl, companyWebsite, hrLinkedinUrl and applicationUrl. Optional bare mailboxes are hrEmail and applicationEmail. Optional keySkills and hashtags are arrays of up to 100 nonblank strings of up to 120 characters each. Optional additionalContacts is an array of up to 25 objects with optional name, designation, linkedinUrl, email and contactType. PUT replaces optional values and preserves status. PATCH accepts DRAFT, ACTIVE, CLOSED, EXPIRED or ARCHIVED subject to lifecycle validation. Publication checks the optional deadline as an ISO calendar date. Send a single quoted numeric ETag in If-Match and reload on 412.
-- **AdminJob** contains the JobWrite field names, id, status, createdAt, updatedAt and optional ReviewedContent fields. keySkills, hashtags and additionalContacts are historical JSON-text strings in admin responses. Timestamps are local date-time values without a zone. Restrict raw source and recruiter information to admin views. **PublicJob** contains only id, jobTitle, companyName, companyLinkedinUrl, location, workMode, employmentType, experience, salary, domain, keySkills as a string array, postUrl, applicationDeadline, status, createdAt and updatedAt. Detail can also include ReviewedContent. Suppressed scalar values can be null, and absent reviewed fields are omitted. Render content as plain text.
+- **AdminJob** contains the JobWrite field names, id, status, createdAt, updatedAt and optional ReviewedContent fields. keySkills, hashtags and additionalContacts are historical JSON-text strings in admin responses. createdAt and updatedAt are local date-time values without a zone. Admin responses also include publishedAt, publicVisibleAt, earlyAccess and publiclyDiscoverable. Restrict raw source and recruiter information to admin views. **PublicJob** contains only id, jobTitle, companyName, companyLinkedinUrl, location, workMode, employmentType, experience, salary, domain, keySkills as a string array, postUrl, applicationDeadline, status, createdAt, updatedAt, publishedAt, publicVisibleAt, earlyAccess, applicationAvailable, emailApplicationAvailable and indexingEligible. Detail also includes approved ReviewedContent. Suppressed scalar values can be null, and absent reviewed fields are omitted. Render content as plain text.
 - **ReviewedContent** requires publicJobDescription and publicApplicationInstructions (4,000 and 2,000 characters). publicApplicationUrl and publicCompanyUrl are optional validated HTTPS URLs up to 2,048 characters. Review applies additional content and link restrictions. See the [job API guide](job-management-api-guide.md) and [ingestion guide](job-ingestion-api-guide.md).
 - **ImportRequest** is `{jobs:[...]}` with 1–100 rows by default and a 2 MiB raw request cap. Each row uses JobWrite and may omit status or specify DRAFT. **ImportResponse** is `{summary:{total,ready,created,invalid,duplicate,conflict,failed},results:[{rowNumber,outcome,errors?,jobId?,status?}]}`. Outcomes are READY, CREATED, INVALID, DUPLICATE_EXISTING, DUPLICATE_IN_BATCH, CONFLICT and FAILED. Errors are `{field,code}`. Results are ordered and one-based. Inspect each row even on HTTP 200. Preview reserves nothing. Null source URLs can duplicate on retry.
 - **Application** requires jobId UUID, candidateName up to 120, candidateEmail up to 254, phone up to 32 and boolean replySharingConsent set to true. The backend replaces name and email with account values after checking the email. Optional fields are education and institution up to 150 each, experienceSummary up to 500, skills up to 12 items of at most 60, certifications up to five items of at most 150, and linkedin, github, leetcode, hackerrank and geeksforgeeks URLs up to 2,048. Attach a readable unencrypted PDF (5 MiB file, 6 MiB multipart request limit). Let the browser choose the multipart boundary. Avoid storing or logging form data and resumes.
+
+### Job publication and discovery (GJN-ADMIN-001 and GJN-JOB-UI-001)
+
+Create via `POST /api/job-posts` and edit via `PUT /api/admin/job-posts/{id}` using JobWrite. For example:
+
+```json
+{"jobTitle":"Platform Engineer","companyName":"Example Labs","location":"Pune","keySkills":["Java"],"hrEmail":"recruiter@example.invalid"}
+```
+
+Creation returns `201`, `ETag: "0"` and an AdminJob containing `"status":"DRAFT","publishedAt":null,"publicVisibleAt":null`. Save each returned ETag verbatim. Send it in `If-Match` for edits, review, status changes and archive. Review with `PUT /api/admin/job-posts/{id}/public-content`:
+
+```json
+{"publicJobDescription":"Build Spring services.","publicApplicationInstructions":"Submit a PDF resume."}
+```
+
+Publish with `PATCH /api/admin/job-posts/{id}/status`, using the review response ETag and body `{"status":"ACTIVE"}`. First publication returns UTC instants. For example, the AdminJob metadata is `"publishedAt":"2026-12-03T08:00:00Z","publicVisibleAt":"2026-12-06T08:00:00Z","earlyAccess":true,"publiclyDiscoverable":false`. The deadline is inclusive through the specified UTC date. A valid `hrEmail` or reviewed external application URL is required. Replacement clears the review and hides public reads until reapproval. A repeat publish or reopening retains the original period. Legacy rows with both timestamps null require review and an explicit publish, even when their stored status is ACTIVE. ARCHIVED is terminal.
+
+The same-origin frontend constructs `/job/{id}` with its configured public origin. Anonymous `GET /api/job-posts/{id}` returns immediate reviewed detail after publication. A sample response is:
+
+```json
+{
+  "id":"59c2a663-6944-4ebf-aa70-10f18f281025",
+  "jobTitle":"Platform Engineer","companyName":"Example Labs","companyLinkedinUrl":null,
+  "location":"Pune","workMode":null,"employmentType":null,"experience":null,"salary":null,
+  "domain":null,"keySkills":["Java"],"postUrl":null,"applicationDeadline":null,
+  "status":"ACTIVE","createdAt":"2026-12-03T07:50:00","updatedAt":"2026-12-03T08:00:00",
+  "publishedAt":"2026-12-03T08:00:00Z","publicVisibleAt":"2026-12-06T08:00:00Z",
+  "earlyAccess":true,"applicationAvailable":true,"emailApplicationAvailable":true,"indexingEligible":false,
+  "publicJobDescription":"Build Spring services.","publicApplicationInstructions":"Submit a PDF resume."
+}
+```
+
+Use `earlyAccess` for the badge and `applicationAvailable` for the Apply state. Enable the authenticated PDF email flow only when `emailApplicationAvailable` is true. Reviewed closed or expired jobs with publication metadata can return details with applications disabled. Draft, archived, unpublished and review-invalidated jobs return `404 job_not_found`. Invalid UUIDs return 400. Handle `409 invalid_job_transition` or `duplicate_job`, `422 job_not_publishable` or `unsafe_public_content`, `428 job_version_required` and `412 stale_job`. Reload on stale writes.
+
+`GET /api/job-posts?page=0&size=50` keeps the existing JSON array and returns `X-Total-Count` across eligible rows. Defaults are page 0 and size 50, with size 1–100. Sort order is visibility timestamp descending then UUID ascending. Request subsequent pages until the total is covered. Summaries omit reviewed detail fields. No dedicated backend search, homepage, latest or related-job route exists. Future public discovery and its totals must reuse the same database predicate.
+
+The public API returns `Cache-Control: no-store`, and detail includes `X-Robots-Tag: noindex, nofollow` when indexingEligible is false. Set matching metadata or response headers on the actual frontend HTML route, and exclude ineligible URLs from sitemaps and public discovery links. Direct UUID links are shareable. Robots directives do not restrict access.
 
 ## Session and rate limits
 

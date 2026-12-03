@@ -96,7 +96,7 @@ class AuthPostgresIT {
                 "gjn.auth.otp-hmac-key", randomKey(), "gjn.auth.jwt-signing-key", randomKey(),
                 "gjn.auth.google-sign-in-enabled", "true", "gjn.auth.admin-password-recovery-enabled", "true")));
         application.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance());
-        application.registerBean("integrationClock", Clock.class, () -> clock, bean -> bean.setPrimary(true));
+        application.registerBean("jobClock", Clock.class, () -> clock, bean -> bean.setPrimary(true));
         application.registerBean(VerificationEmailDelivery.class, this::captureOnlyDelivery);
         application.register(DatabaseConfig.class);
         application.refresh();
@@ -162,7 +162,7 @@ class AuthPostgresIT {
                 factory.destroy();
             }
 
-            var latest = fixture.flyway(pool, upgradeSchema, null);
+            var latest = fixture.flyway(pool, upgradeSchema, "11");
             assertEquals(1, latest.migrate().migrationsExecuted);
             latest.validate();
             assertEquals("11", latest.info().current().getVersion().getVersion());
@@ -214,7 +214,7 @@ class AuthPostgresIT {
     @Test
     @Timeout(120) // This case performs two Flyway runs over the remote link.
     void freshMigrationAndUpgradeFromPopulatedV1() {
-        assertEquals(11, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
+        assertEquals(12, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
                 .query(Integer.class).single());
         assertEquals(1, db.sql("""
                 SELECT count(*) FROM pg_attribute
@@ -257,7 +257,7 @@ class AuthPostgresIT {
             latest.validate();
             assertEquals("Synthetic legacy job", upgrade.sql("SELECT job_title FROM job_posts WHERE id = :id")
                     .param("id", job).query(String.class).single());
-            assertEquals("11", latest.info().current().getVersion().getVersion());
+            assertEquals("12", latest.info().current().getVersion().getVersion());
         } finally {
             fixture.drop(admin, upgradeSchema);
         }
@@ -411,26 +411,27 @@ class AuthPostgresIT {
 
     @Test
     void publicProjectionLeavesPrivateJobRecordsIntact() {
-        UUID id = UUID.randomUUID();
-        db.sql("""
-                INSERT INTO job_posts (id, job_title, company_name, status, visibility, hr_email, job_description)
-                VALUES (:id, 'Engineer', 'Example Labs', 'ACTIVE', 'PUBLIC', 'recruiter@example.com',
-                    'Call +1 555 123 4567 or email recruiter@example.com')
-                """).param("id", id).update();
-        var factory = application.getBean(EntityManagerFactory.class);
-        try (var manager = factory.createEntityManager()) {
-            JobPost stored = manager.find(JobPost.class, id);
-            assertTrue(com.pdk.job.service.JobPostService.JobPostService.isPublic(stored));
-            var publicJob = com.pdk.job.dto.PublicJob.from(stored);
-            assertEquals(id, publicJob.id());
-            assertEquals("Engineer", publicJob.jobTitle());
-            assertEquals("recruiter@example.com", AdminJob.from(stored).hrEmail());
-            assertTrue(AdminJob.from(stored).jobDescription().contains("+1 555 123 4567"));
-        }
-        db.sql("UPDATE job_posts SET visibility = 'PRIVATE' WHERE id = :id").param("id", id).update();
-        try (var manager = factory.createEntityManager()) {
-            assertFalse(com.pdk.job.service.JobPostService.JobPostService.isPublic(manager.find(JobPost.class, id)));
-        }
+        var jobs = application.getBean(JobPostService.class);
+        var request = jobRequest(syntheticPostUrl());
+        request.setJobDescription("Private source with +1 555 123 4567");
+        var draft = jobs.createJobPost(request);
+        var reviewed = jobs.reviewPublicContent(draft.getId(), draft.getVersion(),
+                new PublicJobContent("Build Spring services.", "Submit a resume.", null, null));
+        var published = jobs.changeStatus(draft.getId(), reviewed.getVersion(), Status.ACTIVE);
+        var publicJob = jobs.publicDetail(published.getId());
+        assertEquals(published.getId(), publicJob.id());
+        assertEquals("Engineer", publicJob.jobTitle());
+        assertEquals("Build Spring services.", publicJob.publicJobDescription());
+        assertTrue(publicJob.earlyAccess());
+        var stored = jobs.getJobPostById(published.getId());
+        assertEquals(request.getHrEmail(), AdminJob.from(stored).hrEmail());
+        assertEquals(request.getJobDescription(), AdminJob.from(stored).jobDescription());
+
+        request.setVisibility("PRIVATE");
+        var hidden = jobs.replaceJob(stored.getId(), stored.getVersion(), request);
+        assertFalse(JobPostService.isPublic(hidden));
+        assertEquals(stored.getPublishedAt(), hidden.getPublishedAt());
+        assertThrows(ApiFailure.class, () -> jobs.publicDetail(hidden.getId()));
     }
 
     @Test
@@ -1001,9 +1002,12 @@ class AuthPostgresIT {
         assertEquals(created.getCreatedAt(), edited.getCreatedAt());
         assertTrue(edited.getUpdatedAt().isAfter(created.getUpdatedAt()));
 
+        var reviewed = jobs.reviewPublicContent(id, edited.getVersion(),
+                new PublicJobContent("Build Spring services.", "Submit a resume.", null, null));
+        var active = jobs.changeStatus(id, reviewed.getVersion(), Status.ACTIVE);
         var transitions = race(
-                () -> jobResult(() -> jobs.changeStatus(id, edited.getVersion(), Status.CLOSED)),
-                () -> jobResult(() -> jobs.changeStatus(id, edited.getVersion(), Status.EXPIRED)));
+                () -> jobResult(() -> jobs.changeStatus(id, active.getVersion(), Status.CLOSED)),
+                () -> jobResult(() -> jobs.changeStatus(id, active.getVersion(), Status.EXPIRED)));
         assertEquals(java.util.Set.of("ok", "stale_job"), java.util.Set.copyOf(transitions));
         var latest = jobs.getJobPostById(id);
         var archiveRace = race(
@@ -1071,7 +1075,7 @@ class AuthPostgresIT {
                     INSERT INTO job_posts (id, status, version, job_description, application_instructions)
                     VALUES (:id, 'ACTIVE', 7, 'Private source text', 'Private application text')
                     """).param("id", job).update();
-            var latest = fixture.flyway(pool, upgradeSchema, null);
+            var latest = fixture.flyway(pool, upgradeSchema, "10");
             assertEquals(1, latest.migrate().migrationsExecuted);
             latest.validate();
             assertEquals(1, upgrade.sql("""
@@ -1163,6 +1167,136 @@ class AuthPostgresIT {
     }
 
     @Test
+    @Timeout(120)
+    void productionApplicationStartsAgainstV10AndDeniesJobRoutes() throws Exception {
+        String productionSchema = fixture.newSchema();
+        fixture.create(admin, productionSchema);
+        try (var pool = fixture.pool(productionSchema)) {
+            fixture.flyway(pool, productionSchema, "10").migrate();
+            // The production environment processor validates synthetic deployment settings.
+            // The application uses the existing identity-verified fixture for all database I/O.
+            var environment = new org.springframework.core.env.StandardEnvironment();
+            var sources = environment.getPropertySources();
+            sources.remove(org.springframework.core.env.StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+            sources.replace(org.springframework.core.env.StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                    new MapPropertySource("systemEnvironment", Map.of(
+                            "DB_URL", "jdbc:postgresql://unused.example.invalid/gjn"
+                                    + "?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory",
+                            "DB_USERNAME", "synthetic", "DB_PASSWORD", "synthetic")));
+            var app = new org.springframework.boot.SpringApplication(com.pdk.job.GetJobNowApplication.class);
+            app.setEnvironment(environment);
+            app.setAdditionalProfiles("production");
+            app.addInitializers(context ->
+                    context.getBeanFactory().registerSingleton("dataSource", pool));
+            try (var running = app.run("--server.address=127.0.0.1", "--server.port=0",
+                    "--spring.devtools.restart.enabled=false")) {
+                assertEquals("validate", running.getEnvironment().getProperty("spring.jpa.hibernate.ddl-auto"));
+                assertEquals("false", running.getEnvironment().getProperty("spring.flyway.enabled"));
+                var web = (org.springframework.boot.web.server.context.WebServerApplicationContext) running;
+                var base = "http://127.0.0.1:" + web.getWebServer().getPort();
+                var client = java.net.http.HttpClient.newHttpClient();
+                for (String method : List.of("GET", "HEAD")) {
+                    var health = java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/health"))
+                            .method(method, java.net.http.HttpRequest.BodyPublishers.noBody()).build();
+                    assertEquals(200, client.send(health, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
+                }
+                for (String path : List.of("/api/job-posts", "/api/job-posts/" + UUID.randomUUID(),
+                        "/api/admin/job-posts", "/api/candidates/me/profile", "/api/auth/me")) {
+                    var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + path)).build();
+                    assertEquals(401, client.send(request, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
+                }
+            }
+            assertEquals(10, JdbcClient.create(pool).sql("""
+                    SELECT count(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success
+                    """).query(Integer.class).single());
+        } finally {
+            fixture.drop(admin, productionSchema);
+        }
+    }
+
+    @Test
+    @Timeout(180)
+    void v12LeavesLegacyJobsUnpublishedAndEnforcesTimestampConstraints() {
+        String upgradeSchema = fixture.newSchema();
+        fixture.create(admin, upgradeSchema);
+        try (var pool = fixture.pool(upgradeSchema)) {
+            fixture.flyway(pool, upgradeSchema, "11").migrate();
+            var upgrade = JdbcClient.create(pool);
+            UUID legacy = UUID.randomUUID();
+            upgrade.sql("""
+                    INSERT INTO job_posts (id, status, job_title, company_name,
+                                           public_job_description, public_application_instructions)
+                    VALUES (:id, 'ACTIVE', 'Engineer', 'Synthetic Labs', 'Build services.', 'Submit a resume.')
+                    """).param("id", legacy).update();
+            var latest = fixture.flyway(pool, upgradeSchema, "12");
+            assertEquals(1, latest.migrate().migrationsExecuted);
+            latest.validate();
+            assertEquals(1, upgrade.sql("""
+                    SELECT count(*) FROM job_posts WHERE id = :id AND status = 'ACTIVE'
+                      AND published_at IS NULL AND public_visible_at IS NULL
+                    """).param("id", legacy).query(Integer.class).single());
+            assertThrows(DataIntegrityViolationException.class, () -> upgrade.sql("""
+                    UPDATE job_posts SET published_at = now() WHERE id = :id
+                    """).param("id", legacy).update());
+            assertThrows(DataIntegrityViolationException.class, () -> upgrade.sql("""
+                    UPDATE job_posts SET published_at = now(), public_visible_at = now() + interval '71 hours'
+                    WHERE id = :id
+                    """).param("id", legacy).update());
+            assertTrue(upgrade.sql("""
+                    SELECT to_regclass('ix_job_public_discovery') IS NOT NULL
+                    """).query(Boolean.class).single());
+        } finally {
+            fixture.drop(admin, upgradeSchema);
+        }
+    }
+
+    @Test
+    void concurrentPublicationAndExactDiscoveryBoundaryUseStoredUtcInstants() throws Exception {
+        var jobs = application.getBean(JobPostService.class);
+        var draft = jobs.createJobPost(jobRequest(syntheticPostUrl()));
+        assertNull(draft.getPublishedAt());
+        assertEquals("DRAFT", draft.getStatus());
+        var reviewed = jobs.reviewPublicContent(draft.getId(), draft.getVersion(),
+                new PublicJobContent("Build Spring services.", "Submit a resume.", null, null));
+        Instant start = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        var result = race(() -> jobResult(() -> jobs.changeStatus(draft.getId(), reviewed.getVersion(), Status.ACTIVE)),
+                () -> jobResult(() -> jobs.changeStatus(draft.getId(), reviewed.getVersion(), Status.ACTIVE)));
+        assertEquals(java.util.Set.of("ok", "stale_job"), java.util.Set.copyOf(result));
+        var published = jobs.getJobPostById(draft.getId());
+        assertEquals(start, published.getPublishedAt());
+        assertEquals(start.plus(Duration.ofHours(72)), published.getPublicVisibleAt());
+        assertEquals(start, jobs.changeStatus(draft.getId(), published.getVersion(), Status.ACTIVE).getPublishedAt());
+        assertTrue(jobs.publicDetail(draft.getId()).emailApplicationAvailable());
+        assertTrue(jobs.publicDetail(draft.getId()).earlyAccess());
+        assertTrue(jobs.getAllJobPosts().stream().anyMatch(job -> draft.getId().equals(job.getId())));
+        var baseline = jobs.discover(0, 100);
+        assertFalse(baseline.jobs().stream().anyMatch(job -> draft.getId().equals(job.id())));
+        try {
+            clock.advance(Duration.ofHours(24));
+            assertFalse(jobs.discover(0, 100).jobs().stream().anyMatch(job -> draft.getId().equals(job.id())));
+            clock.advance(Duration.ofHours(24));
+            assertFalse(jobs.discover(0, 100).jobs().stream().anyMatch(job -> draft.getId().equals(job.id())));
+            clock.advance(Duration.ofHours(24).minusNanos(1));
+            var before = jobs.discover(0, 100);
+            assertFalse(before.jobs().stream().anyMatch(job -> draft.getId().equals(job.id())));
+            clock.advance(Duration.ofNanos(1));
+            var at = jobs.discover(0, 100);
+            assertEquals(before.total() + 1, at.total());
+            assertTrue(at.jobs().stream().anyMatch(job -> draft.getId().equals(job.id()) && job.indexingEligible()));
+            assertFalse(jobs.publicDetail(draft.getId()).earlyAccess());
+            var closed = jobs.changeStatus(draft.getId(), published.getVersion(), Status.CLOSED);
+            assertFalse(jobs.publicDetail(draft.getId()).applicationAvailable());
+            assertEquals(before.total(), jobs.discover(0, 100).total());
+            var reopened = jobs.changeStatus(draft.getId(), closed.getVersion(), Status.ACTIVE);
+            assertEquals(start, reopened.getPublishedAt());
+            assertTrue(jobs.publicDetail(draft.getId()).indexingEligible());
+            jobs.changeStatus(draft.getId(), reopened.getVersion(), Status.ARCHIVED);
+        } finally {
+            clock.advance(Duration.between(clock.instant(), start));
+        }
+    }
+
+    @Test
     void reviewedContentCommitsWithVersionAndReplacementRevokesApproval() throws Exception {
         var jobs = application.getBean(JobPostService.class);
         var request = jobRequest(syntheticPostUrl());
@@ -1236,7 +1370,8 @@ class AuthPostgresIT {
 
         var publication = race(() -> jobResult(() -> jobs.reviewPublicContent(job.getId(), edited.getVersion(), old)),
                 () -> jobResult(() -> jobs.changeStatus(job.getId(), edited.getVersion(), Status.ACTIVE)));
-        assertEquals(java.util.Set.of("ok", "stale_job"), java.util.Set.copyOf(publication));
+        assertTrue(publication.contains("ok"));
+        assertTrue(publication.contains("stale_job") || publication.contains("job_not_publishable"));
         var afterPublication = jobs.getJobPostById(job.getId());
         assertEquals("ok".equals(publication.get(1)), JobPostService.isPublic(afterPublication));
 

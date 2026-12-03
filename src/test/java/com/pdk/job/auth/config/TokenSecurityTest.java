@@ -29,6 +29,7 @@ import com.pdk.job.controller.ApiExceptionHandler;
 import com.pdk.job.controller.JobPostController;
 import com.pdk.job.controller.JobImportController;
 import com.pdk.job.dto.JobImport;
+import com.pdk.job.dto.PublicJob;
 import com.pdk.job.service.JobPostService.JobIngestionService;
 import com.pdk.job.controller.EmailController;
 import com.pdk.job.profile.ProfileController;
@@ -104,6 +105,10 @@ class TokenSecurityTest {
         job.setJobDescription("Contact recruiter@example.com or +1 555 123 4567");
         when(jobs.getAllJobPosts()).thenReturn(List.of(job));
         when(jobs.getJobPostById(job.getId())).thenReturn(job);
+        var now = approvedPublication(job);
+        when(jobs.now()).thenReturn(now);
+        when(jobs.discover(0, 50)).thenReturn(new JobPostService.Discovery(List.of(PublicJob.summary(job, now)), 1));
+        when(jobs.publicDetail(job.getId())).thenAnswer(call -> PublicJob.detail(job, now));
         mvc.perform(get("/api/job-posts")).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].jobTitle").value("Engineer"))
                 .andExpect(jsonPath("$[0].hrEmail").doesNotExist())
@@ -117,8 +122,11 @@ class TokenSecurityTest {
         mvc.perform(get("/api/admin/job-posts/{id}", job.getId()).header("Authorization", admin)).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store")).andExpect(jsonPath("$.additionalContacts").value("private"));
         job.setStatus("CLOSED");
+        when(jobs.discover(0, 50)).thenReturn(new JobPostService.Discovery(List.of(), 0));
         mvc.perform(get("/api/job-posts")).andExpect(jsonPath("$.length()").value(0));
-        mvc.perform(get("/api/job-posts/{id}", job.getId())).andExpect(status().isNotFound());
+        mvc.perform(get("/api/job-posts/{id}", job.getId())).andExpect(status().isOk())
+                .andExpect(header().string("X-Robots-Tag", "noindex, nofollow"))
+                .andExpect(jsonPath("$.applicationAvailable").value(false));
     }
 
     @Test
@@ -621,7 +629,8 @@ class TokenSecurityTest {
         job.setPublicApplicationInstructions("Submit a resume through the portal.");
         job.setPublicApplicationUrl("https://careers.example.com/jobs/engineer");
         when(jobs.getJobPostById(job.getId())).thenReturn(job);
-        when(jobs.getAllJobPosts()).thenReturn(List.of(job));
+        when(jobs.publicDetail(job.getId())).thenThrow(
+                new com.pdk.job.controller.ApiFailure(404, "job_not_found", "Job unavailable."));
         when(jobs.reviewPublicContent(eq(job.getId()), eq(1L), any())).thenReturn(job);
         String path = "/api/admin/job-posts/" + job.getId() + "/public-content";
         String admin = credential("ADMIN");
@@ -640,11 +649,23 @@ class TokenSecurityTest {
                 .andExpect(jsonPath("$.publicJobDescription").value("Build Spring services."));
         mvc.perform(get("/api/job-posts/{id}", job.getId())).andExpect(status().isNotFound());
         job.setStatus("ACTIVE");
+        var now = approvedPublication(job);
+        doReturn(PublicJob.detail(job, now)).when(jobs).publicDetail(job.getId());
+        when(jobs.discover(0, 50)).thenReturn(new JobPostService.Discovery(List.of(PublicJob.summary(job, now)), 1));
         mvc.perform(get("/api/job-posts/{id}", job.getId())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.publicApplicationUrl").value(job.getPublicApplicationUrl()))
                 .andExpect(jsonPath("$.jobDescription").doesNotExist());
         mvc.perform(get("/api/job-posts")).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].publicJobDescription").doesNotExist());
+    }
+
+    private static java.time.Instant approvedPublication(JobPost job) {
+        var published = java.time.Instant.parse("2026-11-01T12:00:00Z");
+        job.setPublishedAt(published);
+        job.setPublicVisibleAt(published.plus(java.time.Duration.ofHours(72)));
+        job.setPublicJobDescription("Build Spring services.");
+        job.setPublicApplicationInstructions("Submit a resume.");
+        return job.getPublicVisibleAt();
     }
 
     private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder recoveryPost(

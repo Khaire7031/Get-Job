@@ -1,6 +1,8 @@
 package com.pdk.job.dto;
 
 import java.time.LocalDateTime;
+import java.time.Instant;
+import com.pdk.job.service.JobPostService.JobPostService;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -46,6 +48,10 @@ public record AdminJob(
         String status,
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
+        Instant publishedAt,
+        Instant publicVisibleAt,
+        boolean earlyAccess,
+        boolean publiclyDiscoverable,
         @JsonInclude(JsonInclude.Include.NON_NULL) String publicJobDescription,
         @JsonInclude(JsonInclude.Include.NON_NULL) String publicApplicationInstructions,
         @JsonInclude(JsonInclude.Include.NON_NULL) String publicApplicationUrl,
@@ -56,6 +62,10 @@ public record AdminJob(
     }
 
     public static AdminJob from(JobPost job) {
+        return from(job, Instant.EPOCH);
+    }
+
+    public static AdminJob from(JobPost job, Instant now) {
         return new AdminJob(
                 job.getId(),
                 job.getSourcePlatform(),
@@ -96,6 +106,10 @@ public record AdminJob(
                 job.getStatus(),
                 job.getCreatedAt(),
                 job.getUpdatedAt(),
+                job.getPublishedAt(),
+                job.getPublicVisibleAt(),
+                JobPostService.isOpen(job, now) && now.isBefore(job.getPublicVisibleAt()),
+                JobPostService.isDiscoverable(job, now),
                 job.getPublicJobDescription(),
                 job.getPublicApplicationInstructions(),
                 job.getPublicApplicationUrl(),

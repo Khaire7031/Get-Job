@@ -24,7 +24,9 @@ import static org.mockito.Mockito.*;
 
 class JobLifecycleTest {
     private final JobPostRepository repository = mock(JobPostRepository.class);
-    private final JobPostService service = new JobPostService(repository, JsonMapper.builder().build());
+    private static final java.time.Instant NOW = java.time.Instant.parse("2026-11-01T12:00:00Z");
+    private final JobPostService service = new JobPostService(repository, JsonMapper.builder().build(),
+            java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
     private final UUID id = UUID.randomUUID();
     private final LocalDateTime created = LocalDateTime.of(2025, 1, 2, 0, 0);
     private final JobPost job = new JobPost();
@@ -52,7 +54,22 @@ class JobLifecycleTest {
         assertThat(job.getUpdatedAt()).isAfter(created);
         assertThat(JobPostService.isPublic(job)).isFalse();
         assertThat(PublicJob.from(job).publicJobDescription()).isNull();
+        when(repository.recordPublication(eq(id), any(), any())).thenReturn(1);
         service.changeStatus(id, 7, Status.ACTIVE);
+        assertThat(job.getPublishedAt()).isEqualTo(NOW);
+        assertThat(job.getPublicVisibleAt()).isEqualTo(NOW.plus(java.time.Duration.ofHours(72)));
+        service.changeStatus(id, 7, Status.ACTIVE);
+        verify(repository, times(1)).recordPublication(eq(id), any(), any());
+        for (var elapsed : java.util.List.of(java.time.Duration.ZERO, java.time.Duration.ofHours(24),
+                java.time.Duration.ofHours(48), java.time.Duration.ofHours(72).minusNanos(1))) {
+            var at = NOW.plus(elapsed);
+            assertThat(PublicJob.detail(job, at).earlyAccess()).isTrue();
+            assertThat(JobPostService.isDiscoverable(job, at)).isFalse();
+        }
+        assertThat(JobPostService.isDiscoverable(job, job.getPublicVisibleAt())).isTrue();
+        assertThat(JobPostService.isDiscoverable(job, job.getPublicVisibleAt().plusNanos(1))).isTrue();
+        assertThat(java.time.Duration.between(NOW.atZone(java.time.ZoneId.of("Asia/Kolkata")),
+                job.getPublicVisibleAt().atZone(java.time.ZoneId.of("Asia/Kolkata")))).isEqualTo(java.time.Duration.ofHours(72));
         assertThat(PublicJob.detail(job).publicApplicationUrl()).isEqualTo(content.publicApplicationUrl());
         var replacement = new JobPostRequestDTO();
         replacement.setJobTitle("Engineer");
@@ -62,6 +79,8 @@ class JobLifecycleTest {
         assertThat(job.getPublicApplicationInstructions()).isNull();
         assertThat(job.getPublicApplicationUrl()).isNull();
         assertThat(job.getPublicCompanyUrl()).isNull();
+        assertThat(job.getPublishedAt()).isEqualTo(NOW);
+        assertThat(JobPostService.isPublic(job)).isFalse();
     }
 
     @Test
@@ -152,6 +171,10 @@ class JobLifecycleTest {
             "CLOSED,ACTIVE", "CLOSED,ARCHIVED", "EXPIRED,ACTIVE", "EXPIRED,ARCHIVED", "legacy,ARCHIVED"})
     void acceptsLifecycleTransitions(String current, Status target) {
         job.setStatus(current);
+        if (target == Status.ACTIVE) {
+            reviewedEmailJob();
+            when(repository.recordPublication(eq(id), any(), any())).thenReturn(1);
+        }
         assertThat(service.changeStatus(id, 7, target).getStatus()).isEqualTo(target.name());
         assertThat(job.getUpdatedAt()).isAfter(created);
         verify(repository).saveAndFlush(job);
@@ -161,6 +184,10 @@ class JobLifecycleTest {
     @CsvSource({"DRAFT,CLOSED", "ACTIVE,DRAFT", "CLOSED,EXPIRED", "ARCHIVED,ACTIVE", "legacy,ACTIVE"})
     void rejectsInvalidTransitions(String current, Status target) {
         job.setStatus(current);
+        if (target == Status.ACTIVE) {
+            reviewedEmailJob();
+            when(repository.recordPublication(eq(id), any(), any())).thenReturn(1);
+        }
         expectFailure("invalid_job_transition", () -> service.changeStatus(id, 7, target));
         assertThat(job.getStatus()).isEqualTo(current);
         verify(repository, never()).saveAndFlush(any());
@@ -191,6 +218,9 @@ class JobLifecycleTest {
     @Test
     void permitsReopeningWithFutureDeadline() {
         job.setStatus("EXPIRED");
+        reviewedEmailJob();
+        job.setPublishedAt(NOW.minus(java.time.Duration.ofDays(10)));
+        job.setPublicVisibleAt(NOW.minus(java.time.Duration.ofDays(7)));
         job.setVisibility("ANYONE");
         job.setApplicationDeadline("2099-02-28");
         assertThat(JobPostService.isPublic(service.changeStatus(id, 7, Status.ACTIVE))).isTrue();
@@ -222,6 +252,21 @@ class JobLifecycleTest {
         assertThat(JobPostService.isPublic(service.replaceJob(id, 7, replacement))).isFalse();
         job.setStatus(null);
         assertThat(service.changeStatus(id, 7, Status.ARCHIVED).getStatus()).isEqualTo("ARCHIVED");
+    }
+
+    @Test
+    void rejectsActiveCreationAndUnreviewedPublication() {
+        var request = new CreateJobRequest();
+        request.setStatus("ACTIVE");
+        expectFailure("job_not_publishable", () -> service.createJobPost(request));
+        expectFailure("job_not_publishable", () -> service.changeStatus(id, 7, Status.ACTIVE));
+        verify(repository, never()).saveAndFlush(any());
+    }
+
+    private void reviewedEmailJob() {
+        job.setPublicJobDescription("Build Spring services.");
+        job.setPublicApplicationInstructions("Submit a resume.");
+        job.setHrEmail("recruiter@example.invalid");
     }
 
     private static void expectFailure(String code, Runnable operation) {

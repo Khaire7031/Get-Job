@@ -52,6 +52,12 @@ class EmailServiceTest {
         job.setCompanyName("Example Labs");
         job.setHrEmail("recruiter@example.com");
         job.setStatus("ACTIVE");
+        var now = java.time.Instant.parse("2026-11-01T12:00:00Z");
+        lenient().when(jobs.now()).thenReturn(now);
+        job.setPublishedAt(now);
+        job.setPublicVisibleAt(now.plus(java.time.Duration.ofHours(72)));
+        job.setPublicJobDescription("Build Spring services.");
+        job.setPublicApplicationInstructions("Submit a resume.");
         job.setApplicationEmail("applications@example.com");
         pdf = Files.readAllBytes(Path.of("api-tests/email/synthetic-resume.pdf"));
         resume = new MockMultipartFile("resume", "../../resume.pdf", "application/pdf", pdf);
@@ -142,6 +148,14 @@ class EmailServiceTest {
         when(jobs.getJobPostById(ID)).thenReturn(job);
         job.setStatus(status);
         reject(404);
+    }
+
+    @Test
+    void rejectsAnActiveJobAfterItsUtcDeadline() {
+        job.setApplicationDeadline("2026-10-31");
+        when(jobs.getJobPostById(ID)).thenReturn(job);
+        reject(404);
+        verifyNoInteractions(factory);
     }
 
     @Test

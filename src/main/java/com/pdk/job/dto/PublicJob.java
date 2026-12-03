@@ -1,6 +1,8 @@
 package com.pdk.job.dto;
 
 import java.net.URI;
+import java.time.Instant;
+import com.pdk.job.service.JobPostService.JobPostService;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
@@ -22,6 +24,8 @@ public record PublicJob(
         String location, String workMode, String employmentType, String experience, String salary,
         String domain, List<String> keySkills, String postUrl, String applicationDeadline,
         String status, LocalDateTime createdAt, LocalDateTime updatedAt,
+        Instant publishedAt, Instant publicVisibleAt, boolean earlyAccess, boolean applicationAvailable,
+        boolean emailApplicationAvailable, boolean indexingEligible,
         @JsonInclude(JsonInclude.Include.NON_NULL) String publicJobDescription,
         @JsonInclude(JsonInclude.Include.NON_NULL) String publicApplicationInstructions,
         @JsonInclude(JsonInclude.Include.NON_NULL) String publicApplicationUrl,
@@ -40,16 +44,34 @@ public record PublicJob(
             + "\\s+(?:dot|\\(dot\\))\\s+[\\p{L}]{2,}\\b", Pattern.CASE_INSENSITIVE);
 
     public static PublicJob from(JobPost job) {
-        return project(job, null);
+        return summary(job, Instant.EPOCH);
+    }
+
+    public static PublicJob summary(JobPost job, Instant now) {
+        return project(job, null, now);
     }
 
     public static PublicJob detail(JobPost job) {
-        var content = new PublicJobContent(job.getPublicJobDescription(), job.getPublicApplicationInstructions(),
-                job.getPublicApplicationUrl(), job.getPublicCompanyUrl());
-        return project(job, invalidReviewedField(job, content) == null ? content : null);
+        return detail(job, Instant.EPOCH);
     }
 
-    private static PublicJob project(JobPost job, PublicJobContent content) {
+    public static boolean hasReviewedContent(JobPost job) {
+        return invalidReviewedField(job, reviewedContent(job)) == null;
+    }
+
+    private static PublicJobContent reviewedContent(JobPost job) {
+        return new PublicJobContent(job.getPublicJobDescription(), job.getPublicApplicationInstructions(),
+                job.getPublicApplicationUrl(), job.getPublicCompanyUrl());
+    }
+
+    public static PublicJob detail(JobPost job, Instant now) {
+        var content = reviewedContent(job);
+        return project(job, invalidReviewedField(job, content) == null ? content : null, now);
+    }
+
+    private static PublicJob project(JobPost job, PublicJobContent content, Instant now) {
+        boolean open = JobPostService.isOpen(job, now);
+        boolean emailAvailable = open && JobPostService.hasEmailRecipient(job);
         List<String> privateNames = privateNames(job);
         String company = label(job.getCompanyName(), privateNames);
         return new PublicJob(job.getId(), label(job.getJobTitle(), privateNames), company,
@@ -58,7 +80,11 @@ public record PublicJob(
                 label(job.getEmploymentType(), privateNames), label(job.getExperience(), privateNames),
                 label(job.getSalary(), privateNames), label(job.getDomain(), privateNames),
                 skills(job.getKeySkills(), privateNames), linkedInPage(job.getPostUrl(), "/jobs/view/[0-9]{1,20}/?"),
-                deadline(job.getApplicationDeadline()), "ACTIVE", job.getCreatedAt(), job.getUpdatedAt(),
+                deadline(job.getApplicationDeadline()), job.getStatus(), job.getCreatedAt(), job.getUpdatedAt(),
+                job.getPublishedAt(), job.getPublicVisibleAt(),
+                open && now.isBefore(job.getPublicVisibleAt()),
+                emailAvailable || (open && job.getPublicApplicationUrl() != null), emailAvailable,
+                open && !now.isBefore(job.getPublicVisibleAt()),
                 content == null ? null : content.publicJobDescription(),
                 content == null ? null : content.publicApplicationInstructions(),
                 content == null ? null : content.publicApplicationUrl(),

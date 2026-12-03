@@ -72,7 +72,7 @@ public class EmailService {
         }
         byte[] pdf = resumes.validate(resume);
         var job = jobs.getJobPostById(request.getJobId());
-        if (!JobPostService.isPublic(job)) {
+        if (!JobPostService.isOpen(job, jobs.now())) {
             throw new ApiFailure(404, "job_not_found", "The requested job could not be found.");
         }
         String subject = EmailTemplate.generateSubject(request, job.getJobTitle());

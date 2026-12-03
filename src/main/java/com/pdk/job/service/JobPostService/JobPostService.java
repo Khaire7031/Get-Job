@@ -1,10 +1,15 @@
 package com.pdk.job.service.JobPostService;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Collection;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -14,7 +19,11 @@ import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.beans.factory.annotation.Qualifier;
+import jakarta.mail.internet.AddressException;
+import com.pdk.job.service.EmailService.EmailInput;
 
 import com.pdk.job.controller.ApiFailure;
 import com.pdk.job.dto.CreateJobRequest;
@@ -37,9 +46,13 @@ public class JobPostService {
             Status.ARCHIVED, EnumSet.noneOf(Status.class));
 
     private final JobPostRepository jobPostRepository;
+    private static final Duration EXCLUSIVITY = Duration.ofHours(72);
     private final JsonMapper jsonMapper;
+    private final Clock clock;
 
-    public JobPostService(JobPostRepository jobPostRepository, JsonMapper jsonMapper) {
+    public JobPostService(JobPostRepository jobPostRepository, JsonMapper jsonMapper,
+            @Qualifier("jobClock") Clock clock) {
+        this.clock = clock;
         this.jobPostRepository = jobPostRepository;
         this.jsonMapper = jsonMapper;
     }
@@ -52,14 +65,10 @@ public class JobPostService {
 
         JobPost job = new JobPost();
         replaceFields(job, request);
-        job.setStatus("ACTIVE");
-        if (request instanceof CreateJobRequest creation) {
-            if ("DRAFT".equals(creation.getStatus())) {
-                job.setStatus("DRAFT");
-            } else if (isPublic(job) || "ACTIVE".equals(creation.getStatus())) {
-                requirePublicationEligibility(job);
-            }
+        if (request instanceof CreateJobRequest creation && "ACTIVE".equals(creation.getStatus())) {
+            throw new ApiFailure(422, "job_not_publishable", "Create a draft, review its public content, then publish it.");
         }
+        job.setStatus("DRAFT");
 
         LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         job.setCreatedAt(now);
@@ -78,8 +87,8 @@ public class JobPostService {
         job.setPublicApplicationInstructions(null);
         job.setPublicApplicationUrl(null);
         job.setPublicCompanyUrl(null);
-        if (isPublic(job)) {
-            requirePublicationEligibility(job);
+        if ("ACTIVE".equalsIgnoreCase(job.getStatus()) && hasPublicVisibility(job)) {
+            requirePublicFields(job, clock.instant());
         }
         return modify(job);
     }
@@ -109,7 +118,7 @@ public class JobPostService {
 
     private JobPost changeStatus(JobPost job, Status target) {
         String stored = job.getStatus();
-        if (target.name().equalsIgnoreCase(stored)) {
+        if (target.name().equalsIgnoreCase(stored) && (target != Status.ACTIVE || job.getPublishedAt() != null)) {
             return job;
         }
         Status current = null;
@@ -120,14 +129,33 @@ public class JobPostService {
                 // Unknown legacy statuses can only be archived explicitly.
             }
         }
-        if (target != Status.ARCHIVED && (current == null || !TRANSITIONS.get(current).contains(target))) {
+        boolean legacyPublication = current == Status.ACTIVE && target == Status.ACTIVE;
+        if (target != Status.ARCHIVED && !legacyPublication
+                && (current == null || !TRANSITIONS.get(current).contains(target))) {
             throw invalidTransition();
         }
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         if (target == Status.ACTIVE) {
-            requirePublicationEligibility(job);
+            requirePublicFields(job, now);
+            if (!PublicJob.hasReviewedContent(job)
+                    || (!hasEmailRecipient(job) && job.getPublicApplicationUrl() == null)) {
+                throw new ApiFailure(422, "job_not_publishable",
+                        "Publication requires approved public content and a usable application method.");
+            }
+            job.setVisibility(job.getVisibility() == null ? null : job.getVisibility().strip());
         }
         job.setStatus(target.name());
-        return modify(job);
+        JobPost saved = modify(job);
+        if (target == Status.ACTIVE && saved.getPublishedAt() == null) {
+            Instant visible = now.plus(EXCLUSIVITY);
+            if (jobPostRepository.recordPublication(saved.getId(), now.atOffset(ZoneOffset.UTC),
+                    visible.atOffset(ZoneOffset.UTC)) != 1) {
+                throw staleJob(null);
+            }
+            saved.setPublishedAt(now);
+            saved.setPublicVisibleAt(visible);
+        }
+        return saved;
     }
 
     private JobPost requireVersion(UUID id, long version) {
@@ -158,7 +186,7 @@ public class JobPostService {
             job.setPostedByDesignation(request.getPostedByDesignation());
             job.setPostedByImageUrl(request.getPostedByImageUrl());
             job.setPostedDateText(request.getPostedDateText());
-            job.setVisibility(request.getVisibility());
+            job.setVisibility(request.getVisibility() == null ? null : request.getVisibility().strip());
 
             job.setCompanyName(request.getCompanyName());
             job.setCompanyLinkedinUrl(request.getCompanyLinkedinUrl());
@@ -226,28 +254,106 @@ public class JobPostService {
         return new ApiFailure(409, "invalid_job_transition", "The current job status does not allow this change.");
     }
 
-    private static void requirePublicationEligibility(JobPost job) {
+    private static void requirePublicFields(JobPost job, Instant now) {
         PublicJob publicJob = PublicJob.from(job);
         if (!hasPublicVisibility(job) || publicJob.jobTitle() == null || publicJob.companyName() == null) {
             throw new ApiFailure(422, "job_not_publishable", "Publication requires public visibility and safe job and company names.");
         }
-        if (job.getApplicationDeadline() != null && (publicJob.applicationDeadline() == null
-                || LocalDate.parse(publicJob.applicationDeadline()).isBefore(LocalDate.now(ZoneOffset.UTC)))) {
+        if (!deadlineOpen(job, now)) {
             throw new ApiFailure(422, "job_not_publishable", "Publication requires an unexpired ISO application deadline or no deadline.");
         }
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<JobPost> getAllJobPosts() {
-        return jobPostRepository.findAll();
+        var jobs = jobPostRepository.findAll();
+        if (!jobs.isEmpty()) {
+            attachPublications(jobs, jobPostRepository.findPublications(jobs.stream().map(JobPost::getId).toList()));
+        }
+        return jobs;
     }
 
+    public record Discovery(List<PublicJob> jobs, long total) {}
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Discovery discover(int page, int size) {
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        var utc = now.atOffset(ZoneOffset.UTC);
+        String today = utc.toLocalDate().toString();
+        var publications = jobPostRepository.discover(utc, today, size, (long) page * size);
+        if (publications.isEmpty()) {
+            return new Discovery(List.of(), page == 0 ? 0 : jobPostRepository.countDiscoverable(utc, today));
+        }
+        var ids = publications.stream().map(JobPostRepository.Publication::getId).toList();
+        var jobs = attachPublications(jobPostRepository.findAllById(ids), publications);
+        return new Discovery(ids.stream().map(jobs::get).map(job -> PublicJob.summary(job, now)).toList(),
+                jobPostRepository.countDiscoverable(utc, today));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public JobPost getJobPostById(UUID id) {
-        return jobPostRepository.findById(id)
-                .orElseThrow(() -> new ApiFailure(404, "job_not_found", "The requested job could not be found."));
+        JobPost job = jobPostRepository.findById(id).orElseThrow(JobPostService::notFound);
+        attachPublications(List.of(job), jobPostRepository.findPublications(List.of(id)));
+        return job;
+    }
+
+    private static Map<UUID, JobPost> attachPublications(Collection<JobPost> jobs,
+            List<JobPostRepository.Publication> publications) {
+        Map<UUID, JobPost> byId = new HashMap<>();
+        jobs.forEach(job -> byId.put(job.getId(), job));
+        for (var publication : publications) {
+            JobPost job = byId.get(publication.getId());
+            job.setPublishedAt(Instant.parse(publication.getPublishedAt()));
+            job.setPublicVisibleAt(Instant.parse(publication.getPublicVisibleAt()));
+        }
+        return byId;
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PublicJob publicDetail(UUID id) {
+        JobPost job = getJobPostById(id);
+        if (!isPublic(job)) {
+            throw notFound();
+        }
+        return PublicJob.detail(job, clock.instant());
+    }
+
+    public Instant now() {
+        return clock.instant();
+    }
+
+    private static ApiFailure notFound() {
+        return new ApiFailure(404, "job_not_found", "The requested job could not be found.");
     }
 
     public static boolean isPublic(JobPost job) {
-        return job != null && "ACTIVE".equalsIgnoreCase(job.getStatus()) && hasPublicVisibility(job);
+        return job != null && job.getPublishedAt() != null && job.getPublicVisibleAt() != null
+                && ("ACTIVE".equals(job.getStatus()) || "CLOSED".equals(job.getStatus()) || "EXPIRED".equals(job.getStatus()))
+                && hasPublicVisibility(job) && PublicJob.hasReviewedContent(job);
+    }
+
+    public static boolean isOpen(JobPost job, Instant now) {
+        return isPublic(job) && "ACTIVE".equals(job.getStatus()) && deadlineOpen(job, now);
+    }
+
+    public static boolean isDiscoverable(JobPost job, Instant now) {
+        return isOpen(job, now) && !now.isBefore(job.getPublicVisibleAt());
+    }
+
+    public static boolean hasEmailRecipient(JobPost job) {
+        try {
+            EmailInput.mailbox(job.getHrEmail());
+            return true;
+        } catch (AddressException invalid) {
+            return false;
+        }
+    }
+
+    private static boolean deadlineOpen(JobPost job, Instant now) {
+        String raw = job.getApplicationDeadline();
+        String deadline = PublicJob.deadline(raw);
+        return raw == null || (deadline != null
+                && !LocalDate.parse(deadline).isBefore(now.atOffset(ZoneOffset.UTC).toLocalDate()));
     }
 
     private static boolean hasPublicVisibility(JobPost job) {

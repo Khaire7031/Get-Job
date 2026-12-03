@@ -9,7 +9,7 @@ Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
-  "status": "ACTIVE",
+  "status": "DRAFT",
   "visibility": "PUBLIC",
   "sourcePlatform": "LINKEDIN",
   "postUrl": "https://www.linkedin.com/jobs/view/1234567890/",
@@ -29,7 +29,27 @@ Content-Type: application/json
   "additionalContacts": []
 }
 
-### Read the job created above (200, read-only)
+### Approve the synthetic draft content
+# @name reviewJob
+PUT {{baseUrl}}/api/admin/job-posts/{{createJob.response.body.$.id}}/public-content
+Authorization: Bearer {{adminToken}}
+If-Match: {{createJob.response.headers.ETag}}
+Content-Type: application/json
+
+{
+  "publicJobDescription": "Build and maintain sample services.",
+  "publicApplicationInstructions": "Submit a PDF resume."
+}
+
+### Publish the approved draft
+PATCH {{baseUrl}}/api/admin/job-posts/{{createJob.response.body.$.id}}/status
+Authorization: Bearer {{adminToken}}
+If-Match: {{reviewJob.response.headers.ETag}}
+Content-Type: application/json
+
+{"status":"ACTIVE"}
+
+### Read the published job immediately (200, noindex)
 GET {{baseUrl}}/api/job-posts/{{createJob.response.body.$.id}}
 
 

@@ -33,23 +33,32 @@ public class JobPostController {
     }
 
     @GetMapping("/api/job-posts")
-    public List<PublicJob> getAllJobPosts() {
-        return jobs.getAllJobPosts().stream().filter(JobPostService::isPublic).map(PublicJob::from).toList();
+    public ResponseEntity<List<PublicJob>> getAllJobPosts(
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new ApiFailure(400, "invalid_job_page", "Use page >= 0 and size between 1 and 100.");
+        }
+        var result = jobs.discover(page, size);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header("X-Total-Count", Long.toString(result.total()))
+                .body(result.jobs());
     }
 
     @GetMapping("/api/job-posts/{id}")
-    public PublicJob getJobPostById(@PathVariable UUID id) {
-        var job = jobs.getJobPostById(id);
-        if (!JobPostService.isPublic(job)) {
-            throw new ApiFailure(404, "job_not_found", "The requested job could not be found.");
+    public ResponseEntity<PublicJob> getJobPostById(@PathVariable UUID id) {
+        var detail = jobs.publicDetail(id);
+        var response = ResponseEntity.ok().cacheControl(CacheControl.noStore());
+        if (!detail.indexingEligible()) {
+            response.header("X-Robots-Tag", "noindex, nofollow");
         }
-        return PublicJob.detail(job);
+        return response.body(detail);
     }
 
     @GetMapping("/api/admin/job-posts")
     public ResponseEntity<List<AdminJob>> getAdminJobPosts() {
+        var now = jobs.now();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(jobs.getAllJobPosts().stream().map(AdminJob::from).toList());
+                .body(jobs.getAllJobPosts().stream().map(job -> AdminJob.from(job, now)).toList());
     }
 
     @GetMapping("/api/admin/job-posts/{id}")
@@ -87,8 +96,8 @@ public class JobPostController {
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).eTag(etag(archived)).build();
     }
 
-    private static ResponseEntity<AdminJob> adminResponse(HttpStatus status, JobPost job) {
-        return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).eTag(etag(job)).body(AdminJob.from(job));
+    private ResponseEntity<AdminJob> adminResponse(HttpStatus status, JobPost job) {
+        return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).eTag(etag(job)).body(AdminJob.from(job, jobs.now()));
     }
 
     private static String etag(JobPost job) {

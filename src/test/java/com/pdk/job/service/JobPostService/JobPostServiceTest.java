@@ -27,10 +27,10 @@ class JobPostServiceTest {
     private static final String URL = "https://example.com/jobs/one";
     private static final String DUPLICATE = "This LinkedIn post has already been added.";
     private final JobPostRepository repository = mock(JobPostRepository.class);
-    private final JobPostService service = new JobPostService(repository, JsonMapper.builder().build());
+    private final JobPostService service = new JobPostService(repository, JsonMapper.builder().build(), java.time.Clock.systemUTC());
 
     @Test
-    void mapsRequestAndReturnsRepositoryAssignedIdWithActiveStatusAndTimestamps() {
+    void mapsRequestAndReturnsRepositoryAssignedIdWithDraftStatusAndTimestamps() {
         var request = new JobPostRequestDTO();
         request.setSourcePlatform("Example Board");
         request.setPostUrl(URL);
@@ -55,7 +55,7 @@ class JobPostServiceTest {
         JobPost saved = service.createJobPost(request);
 
         assertThat(saved.getId()).isEqualTo(ID);
-        assertThat(saved.getStatus()).isEqualTo("ACTIVE");
+        assertThat(saved.getStatus()).isEqualTo("DRAFT");
         assertThat(saved.getCreatedAt()).isInstanceOf(LocalDateTime.class).isEqualTo(saved.getUpdatedAt());
         assertThat(saved.getSourcePlatform()).isEqualTo("Example Board");
         assertThat(saved.getPostUrl()).isEqualTo(URL);
@@ -142,7 +142,7 @@ class JobPostServiceTest {
         var mapper = mock(JsonMapper.class);
         var failure = new IllegalStateException("Mock JSON serialization failed");
         when(mapper.writeValueAsString(request.getKeySkills())).thenThrow(failure);
-        var failingService = new JobPostService(repository, mapper);
+        var failingService = new JobPostService(repository, mapper, java.time.Clock.systemUTC());
 
         assertThatThrownBy(() -> failingService.createJobPost(request))
                 .isExactlyInstanceOf(RuntimeException.class).hasMessage("Unable to save job post.")
@@ -181,6 +181,8 @@ class JobPostServiceTest {
     void returnsAllJobsInRepositoryOrder() {
         var first = new JobPost();
         var second = new JobPost();
+        first.setId(ID);
+        second.setId(UUID.randomUUID());
         when(repository.findAll()).thenReturn(List.of(first, second));
 
         assertThat(service.getAllJobPosts()).containsExactly(first, second);

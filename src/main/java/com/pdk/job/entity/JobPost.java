@@ -1,5 +1,6 @@
 package com.pdk.job.entity;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 import jakarta.persistence.*;
@@ -12,6 +13,11 @@ import java.util.UUID;
 @Getter
 @Setter
 public class JobPost {
+
+    @Transient
+    private Instant publishedAt;
+    @Transient
+    private Instant publicVisibleAt;
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
