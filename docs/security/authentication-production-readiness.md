@@ -1,5 +1,7 @@
 # Authentication production readiness
 
+The direct Render health endpoint and sampled read-route denials were verified during the [health-only smoke review](../codex-evidence/GJN-DEPLOY-BE-002-C.md). The effective deployment profile and build identity remain unconfirmed. The fixed health response checks reachability, and feature activation still requires the production gates below.
+
 The authentication foundation can support local GJN-JOB-001 development under the owner approval for continued local product development. Production authentication activation remains blocked. The production profile currently serves GET and HEAD /health and denies authentication, application and job routes.
 
 | Capability | Implemented | Offline verified | PostgreSQL verified | Live acceptance pending | Production blocker | Deferred improvement |
@@ -14,7 +16,7 @@ The authentication foundation can support local GJN-JOB-001 development under th
 
 ## Production gates
 
-- Protect the production Neon branch. Provision distinct migration and runtime roles with least privilege. Require separate owner approval to apply and validate Flyway V1-V8. Verify certificate and hostname checks for the actual production JDBC connection and rehearse restore from backups before activation.
+- Protect the production Neon branch and retain distinct migration and least-privilege runtime roles. V1–V10 and verified JDBC TLS were checked during the owner-approved production database preparation. Confirm the hosted service uses that target, rehearse restoration before activation, and require separate owner approval for future migration or production database checks. [Production database preparation](../codex-evidence/GJN-DEPLOY-BE-002-A.md)
 - Use separate managed JWT and OTP/recovery signing material. Define key custody, rotation, emergency revocation and reuse prevention. Record revocation of the previously exposed Gmail refresh token and rotation of the corresponding OAuth secret before further live Gmail use or production activation. Verify OAuth consent requirements, sender scopes and authorized Google Sign-In client origin for the intended audience.
 - Approve the production HTTPS domain, trusted ingress configuration and same-origin UI/API routing. Validate trusted proxy configuration, forwarded client identity, shared-IP behavior, request quotas, account and IP policies, request size and hashing concurrency. Set alert thresholds for refresh replay, recovery abuse, admin transitions, repeated mail failures and rate saturation. Log metadata without secrets or application payloads.
 - Publish owner-approved privacy policy and terms. Approve record retention, backups, restoration tests, and any privacy deletion process for challenges, sessions, identities and audit records.

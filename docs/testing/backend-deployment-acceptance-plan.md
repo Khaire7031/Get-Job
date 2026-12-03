@@ -1,5 +1,7 @@
 # Stage A acceptance and traceability
 
+The live production-backed smoke evidence, measured request budget and remaining provider and write-route checks are recorded in [GJN-DEPLOY-BE-002-C](../codex-evidence/GJN-DEPLOY-BE-002-C.md). Confirm the deployed release and its production guard before sending a write-method denial probe. After an approved push, verify Actions, the Render deployment or skip event, the running SHA, and health acceptance.
+
 The local disposable checks below remain applicable in isolation. For the production-backed Render smoke test, use the owner-approved `production` profile and restricted runtime role. Production acceptance is limited to approved health and denial checks. Leave synthetic data, wrong-schema and unreachable-database scenarios on disposable infrastructure. [Production preparation](../codex-evidence/GJN-DEPLOY-BE-002-A.md)
 
 | Story and acceptance criterion | Verification and evidence |
@@ -8,7 +10,7 @@ The local disposable checks below remain applicable in isolation. For the produc
 | Operator can probe health only, without exposing state or user data. | MockMvc GET and HEAD pass, an untrusted Origin is denied, response is fixed. Confirm HTTP on actual Render host and verify no database or provider call is triggered by the health route. |
 | Candidates and admins cannot reach unreleased features over the direct service. | Staging and production gate test denies jobs, registration, recovery, login, Google, admin writes and mail even with development flags. Review existing JWT/CSRF/cookie and mock delivery tests for regression. |
 | Database operator controls migration independently and staging fails closed. | Offline tests reject missing credentials, insecure URL and mixed profiles, override Flyway/DDL to safe settings. Verify committed migration bytes, then validate staging identity, TLS, history, role and actual schema startup only with approval. |
-| DevOps can review deployment changes before any cloud action. | Confirm one Free Docker service, explicit auto-deploy Off, health path, no provisioned database and only unsynced database settings. Verify local diff/path checks and run Actions after publication. |
+| DevOps can review deployment changes before any cloud action. | Confirm one Free Docker service, the supported On Commit trigger in the staging Blueprint, health path, no provisioned database and only unsynced database settings. Verify local diff/path checks and run Actions after publication. |
 | SRE can distinguish boot success from continuing database health and set capacity limits. | Health semantics and caps documented. Measure cold/warm timings, peak container RSS, throttling and shutdown on an approved disposable target. |
 | Reviewer can reproduce and attribute evidence. | Offline commands, results, constraints, approvals and evidence links recorded in the [milestone](../codex-evidence/GJN-DEPLOY-BE-001.md). |
 

@@ -6,7 +6,7 @@ services:
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
-    autoDeployTrigger: 'off'
+    autoDeployTrigger: commit
     healthCheckPath: /health
     envVars:
       - key: SPRING_PROFILES_ACTIVE

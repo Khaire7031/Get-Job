@@ -1,4 +1,18 @@
-# From Local Spring Boot Application to Secure Cloud Deployment Readiness
+# From Failed Deployment to Secure Cloud Launch: Get Job Now
+
+## Health-only launch and verification
+
+The owner wanted a reachable Java 17 backend for the Vercel frontend while keeping identity, job and email features gated. The agreed infrastructure used Render Free with a non-root Docker image and the existing Neon production branch. The earlier database milestone validated V1–V10 and proved that a restricted runtime role could start the application with Hibernate validation and Flyway disabled. That separated schema ownership from the service and limited the effect of wrong configuration. [Production database preparation](GJN-DEPLOY-BE-002-A.md)
+
+The first owner-run deploy stopped at the verified-TLS JDBC configuration guard. The owner replaced a different endpoint and extra URL parameter with the exact previously verified production JDBC URL. The guard's exact URL match explains why an extra query parameter is incompatible with the reviewed source. The error alone cannot establish which other aspects of the original URL were invalid. The next attempt selected staging and tried the development database role. PostgreSQL rejected the login with SQLSTATE 28P01. The owner corrected the settings against the production handoff, using Windows DPAPI clipboard transfer for the runtime password. Codex did not handle the secret.
+
+The third attempt started Tomcat on Render port 10000. The owner observed 95.893 seconds of Spring startup and 105.424 seconds of process runtime at the startup event. Codex independently verified HTTPS, GET and HEAD health, the exact 33-byte GET body and an HTTP 301 redirect to HTTPS. Follow-up GETs took 358–360 ms. Sampled protected reads returned 401 with generic bodies, and an untrusted preflight returned 403 without CORS permission. No independent cold-start result or sustained database availability was established. Effective deployment identity and write-route acceptance remain outstanding. [Measurements and acceptance matrix](GJN-DEPLOY-BE-002-C.md)
+
+The owner controlled the infrastructure decisions and three deployment attempts. Codex reviewed the profile and guard, matched source to observed behavior, recorded the failures and corrections, checked GitHub baseline CI and prepared sanitized evidence. Keeping the image, gate and JDBC contract reviewable helped distinguish a startup configuration failure from a later database login failure. The next decisions are to confirm the deployed SHA and production startup configuration, then separately approve integration and assess browser timeouts, telemetry and recovery. [Provider checklist](GJN-DEPLOY-BE-002-C.md#provider-checklist-before-publication)
+
+## From manual deployment to automated CI/CD
+
+The manual launch let the owner isolate startup and configuration problems before moving to automated releases. On 2026-12-03 the owner approved automatic Render deployments from reviewed and explicitly approved pushes. The final decision selected On Commit with independent GitHub Actions. Codex updated the Blueprint trigger, CI assertion and release procedure. The effective Dashboard mode and first automatic release remain unverified. No new CI or automatic deployment occurred during this policy update. [Release procedure](../05-deploy/render-deployment-guide.md)
 
 ## Simplifying Cloud Deployment Through Human-Guided Codex Engineering
 

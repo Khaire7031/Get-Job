@@ -62,7 +62,7 @@ jobs:
             expected = {"type"=>"web", "runtime"=>"docker", "plan"=>"free",
               "dockerfilePath"=>"./Dockerfile", "name"=>"get-job-now-backend",
               "repo"=>"https://github.com/Khaire7031/Get-Job", "branch"=>"main",
-              "autoDeployTrigger"=>"off", "healthCheckPath"=>"/health"}
+              "autoDeployTrigger"=>"commit", "healthCheckPath"=>"/health"}
             abort "Unexpected service configuration" unless config.keys == ["services"] &&
               services.length == 1 && service.except("envVars") == expected
             env = [{"key"=>"SPRING_PROFILES_ACTIVE", "value"=>"staging"}] +
