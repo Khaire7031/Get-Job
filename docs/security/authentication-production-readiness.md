@@ -1,5 +1,7 @@
 # Authentication production readiness
 
+AUTH-009 introduces a disabled-by-default candidate gate for `production`. With the flag off, the backend serves only GET and HEAD `/health`. With valid configuration and deliberate activation, it can serve candidate registration, email verification, password login, refresh and logout, account identity, and candidate password recovery. Google Sign-In and linking also require their own enabled flag and OAuth client ID. Administrator login and recovery, public discovery, job management, and application email remain closed in production. See [AUTH-009 evidence and activation checklist](../codex-evidence/GJN-AUTH-009.md).
+
 The direct Render health endpoint and sampled read-route denials were verified during the [health-only smoke review](../codex-evidence/GJN-DEPLOY-BE-002-C.md). The effective deployment profile and build identity remain unconfirmed. The fixed health response checks reachability, and feature activation still requires the production gates below.
 
 The authentication foundation can support local GJN-JOB-001 development under the owner approval for continued local product development. Production authentication activation remains blocked. The production profile currently serves GET and HEAD /health and denies authentication, application and job routes.

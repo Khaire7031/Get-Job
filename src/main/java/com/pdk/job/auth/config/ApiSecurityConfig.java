@@ -1,6 +1,8 @@
 package com.pdk.job.auth.config;
 
 import java.io.IOException;
+import java.net.URI;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -32,11 +34,15 @@ import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
-import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.filter.CorsFilter;
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
 public class ApiSecurityConfig {
+    public static final String VERIFIED_BROWSER_ORIGIN = ApiSecurityConfig.class.getName() + ".verifiedOrigin";
+
     @Bean
     DelegatingFilterProxyRegistrationBean apiSecurityFilterRegistration() {
         var registration = new DelegatingFilterProxyRegistrationBean("springSecurityFilterChain");
@@ -46,30 +52,70 @@ public class ApiSecurityConfig {
     }
 
     @Bean
-    UrlBasedCorsConfigurationSource apiCors() {
-        var source = new UrlBasedCorsConfigurationSource();
+    CorsConfigurationSource apiCors(Environment env) {
         var cors = new CorsConfiguration();
         // This milestone supports same-origin HTTPS only.
         cors.setAllowedOrigins(List.of());
         cors.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"));
         cors.setAllowedHeaders(List.of("Content-Type", "X-CSRF-TOKEN", "Authorization"));
         cors.setAllowCredentials(false);
-        source.registerCorsConfiguration("/**", cors);
-        return source;
+        if (!AuthenticationProfile.candidateEnabled(env)) {
+            return request -> cors;
+        }
+        var proxy = new CorsConfiguration(cors);
+        proxy.setAllowedOrigins(List.of(productionOrigin(env)));
+        return request -> "POST".equals(request.getMethod()) && authPath(request) ? proxy : cors;
+    }
+
+    private static String productionOrigin(Environment env) {
+        for (String flag : List.of("gjn.auth.registration-enabled", "gjn.auth.jwt-enabled",
+                "gjn.auth.otp-delivery-enabled")) {
+            if (!env.getProperty(flag, Boolean.class, false)) {
+                throw new IllegalStateException("Production candidate authentication requires " + flag);
+            }
+        }
+        for (String setting : List.of("google.oauth.client-id", "google.oauth.client-secret",
+                "google.oauth.refresh-token", "email.sender")) {
+            String value = env.getProperty(setting, "");
+            if (value.isBlank() || value.startsWith("REPLACE_WITH_")) {
+                throw new IllegalStateException("Production candidate authentication requires " + setting);
+            }
+        }
+        if (env.getProperty("gjn.auth.admin-password-recovery-enabled", Boolean.class, false)
+                || !"none".equals(env.getProperty("server.forward-headers-strategy"))) {
+            throw new IllegalStateException("Production authentication requires administrator recovery and forwarded headers to be disabled.");
+        }
+        String origin = env.getProperty("gjn.auth.production-browser-origin", "");
+        URI uri;
+        try {
+            uri = URI.create(origin);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalStateException("Production authentication requires a canonical HTTPS browser origin.");
+        }
+        if (uri.getHost() == null || !origin.equals("https://" + uri.getHost().toLowerCase(java.util.Locale.ROOT))) {
+            throw new IllegalStateException("Production authentication requires a canonical HTTPS browser origin.");
+        }
+        return origin;
+    }
+
+    private static boolean authPath(jakarta.servlet.http.HttpServletRequest request) {
+        return request.getRequestURI().substring(request.getContextPath().length()).startsWith("/api/auth/");
     }
 
     @Bean
     @Order(2)
-    SecurityFilterChain endpointGate(HttpSecurity http, UrlBasedCorsConfigurationSource apiCors, Environment env) throws Exception {
+    SecurityFilterChain endpointGate(HttpSecurity http, CorsConfigurationSource apiCors, Environment env) throws Exception {
         boolean development = env.acceptsProfiles(Profiles.of("development & !production"));
-        common(http, apiCors);
+        common(http, apiCors, env);
         // This chain does not use cookie authentication. Registration is same-origin JSON with Strict cookies.
         http.csrf(AbstractHttpConfigurer::disable).authorizeHttpRequests(routes -> {
             routes.requestMatchers(HttpMethod.GET, "/health").permitAll();
             routes.requestMatchers(HttpMethod.HEAD, "/health").permitAll();
-            if (development) {
+            if (development || AuthenticationProfile.candidateEnabled(env)) {
                 routes.requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/resend-otp",
                         "/api/auth/verify-email").permitAll();
+            }
+            if (development) {
                 routes.requestMatchers(HttpMethod.GET, "/api/job-posts", "/api/job-posts/{id}").permitAll();
                 routes.requestMatchers(HttpMethod.HEAD, "/api/job-posts", "/api/job-posts/{id}").permitAll();
             }
@@ -92,10 +138,11 @@ public class ApiSecurityConfig {
 
         @Bean
         @Order(1)
-        SecurityFilterChain tokenEndpoints(HttpSecurity http, UrlBasedCorsConfigurationSource apiCors,
+        SecurityFilterChain tokenEndpoints(HttpSecurity http, CorsConfigurationSource apiCors, Environment env,
                 CookieCsrfTokenRepository csrf, JwtTokens jwt, RefreshSessions sessions,
                 @Value("${gjn.auth.google-sign-in-enabled:false}") boolean google) throws Exception {
-            common(http, apiCors);
+            common(http, apiCors, env);
+            boolean production = AuthenticationProfile.production(env);
             var bearer = new DefaultBearerTokenResolver();
             var paths = PathPatternRequestMatcher.withDefaults();
             var createJob = paths.matcher(HttpMethod.POST, "/api/job-posts");
@@ -130,8 +177,9 @@ public class ApiSecurityConfig {
                                 .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
                                 .requestMatchers(HttpMethod.POST, "/api/auth/forgot-password", "/api/auth/resend-reset-otp",
                                         "/api/auth/verify-reset-otp", "/api/auth/reset-password").permitAll()
-                                .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
-                                .requestMatchers(createJob).hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated();
+                        if (!production) {
+                            routes.requestMatchers(createJob).hasRole("ADMIN")
                                 .requestMatchers(apply).hasRole("CANDIDATE")
                                 .requestMatchers(HttpMethod.GET, "/api/admin/job-posts", "/api/admin/job-posts/{id}").hasRole("ADMIN")
                                 .requestMatchers(HttpMethod.HEAD, "/api/admin/job-posts", "/api/admin/job-posts/{id}").hasRole("ADMIN")
@@ -140,8 +188,9 @@ public class ApiSecurityConfig {
                                 .requestMatchers(HttpMethod.PUT, "/api/admin/job-posts/{id}",
                                         "/api/admin/job-posts/{id}/public-content").hasRole("ADMIN")
                                 .requestMatchers(HttpMethod.PATCH, "/api/admin/job-posts/{id}/status").hasRole("ADMIN")
-                                .requestMatchers(HttpMethod.DELETE, "/api/admin/job-posts/{id}").hasRole("ADMIN")
-                                .anyRequest().denyAll();
+                                .requestMatchers(HttpMethod.DELETE, "/api/admin/job-posts/{id}").hasRole("ADMIN");
+                        }
+                        routes.anyRequest().denyAll();
                     })
                     .oauth2ResourceServer(resource -> resource
                             .bearerTokenResolver(request -> {
@@ -158,6 +207,9 @@ public class ApiSecurityConfig {
                                     var user = sessions.currentUser(UUID.fromString(token.getSubject()),
                                                     UUID.fromString(token.getClaimAsString("sid")))
                                             .orElseThrow(() -> new InvalidBearerTokenException("Inactive authentication."));
+                                    if (production && !"CANDIDATE".equals(user.role())) {
+                                        throw new InvalidBearerTokenException("Inactive authentication.");
+                                    }
                                     return UsernamePasswordAuthenticationToken.authenticated(user, null,
                                             List.of(new SimpleGrantedAuthority("ROLE_" + user.role())));
                                 } catch (DataAccessException unavailable) {
@@ -168,7 +220,25 @@ public class ApiSecurityConfig {
         }
     }
 
-    private static void common(HttpSecurity http, UrlBasedCorsConfigurationSource cors) {
+    private static void common(HttpSecurity http, CorsConfigurationSource cors, Environment env) {
+        if (AuthenticationProfile.candidateEnabled(env)) {
+            String origin = env.getRequiredProperty("gjn.auth.production-browser-origin");
+            http.addFilterBefore(new OncePerRequestFilter() {
+                @Override
+                protected void doFilterInternal(jakarta.servlet.http.HttpServletRequest request,
+                        HttpServletResponse response, jakarta.servlet.FilterChain chain)
+                        throws IOException, jakarta.servlet.ServletException {
+                    if ("POST".equals(request.getMethod()) && authPath(request)) {
+                        if (!List.of(origin).equals(Collections.list(request.getHeaders("Origin")))) {
+                            problem(response, 403, "Forbidden", "forbidden");
+                            return;
+                        }
+                        request.setAttribute(VERIFIED_BROWSER_ORIGIN, Boolean.TRUE);
+                    }
+                    chain.doFilter(request, response);
+                }
+            }, CorsFilter.class);
+        }
         http.cors(config -> config.configurationSource(cors))
                 .sessionManagement(config -> config.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(AbstractHttpConfigurer::disable)

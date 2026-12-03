@@ -1,5 +1,7 @@
 # Frontend and backend integration contract
 
+AUTH-009 adds an optional production candidate gate. The default and current deployed scope remains health-only. Future production authentication POSTs require exactly one browser `Origin` equal to `GJN_AUTH_PRODUCTION_BROWSER_ORIGIN`. The backend checks this value without using forwarded scheme, host, port, or IP headers. The future same-origin HTTPS proxy must preserve the actual browser Origin and must not synthesize it for missing or untrusted requests. The proxy must also preserve the existing CSRF bootstrap, Authorization, Cookie, every individual Set-Cookie header, status, body and Cache-Control. Cross-origin preflight remains denied. GJN-UI-002 must verify this through the real deployed ingress before activation. See the [current readiness gates](../security/authentication-production-readiness.md).
+
 This is the backend handoff for GJN-INT-002-B. Production currently has a health-only release policy. Everything below apart from health describes the implemented development contract, subject to the relevant development feature switches. Candidate and admin dashboards are frontend consumers of the existing routes. Resume storage and management have no API in this release.
 
 ## Routing and trust

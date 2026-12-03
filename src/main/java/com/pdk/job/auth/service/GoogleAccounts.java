@@ -78,8 +78,9 @@ public class GoogleAccounts {
         var hash = db.sql("""
                 SELECT password_hash FROM users WHERE id = :id AND normalized_email = :email
                     AND status = 'ACTIVE' AND email_verified_at IS NOT NULL
-                    AND password_hash IS NOT NULL FOR SHARE
-                """).param("id", user.id()).param("email", identity.email()).query(String.class).optional();
+                    AND role = :role AND password_hash IS NOT NULL FOR SHARE
+                """).param("id", user.id()).param("email", identity.email()).param("role", user.role())
+                .query(String.class).optional();
         if (hash.isEmpty() || !passwords.matches(password, hash.get())) {
             throw invalid();
         }

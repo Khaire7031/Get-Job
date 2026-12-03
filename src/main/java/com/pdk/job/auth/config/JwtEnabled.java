@@ -6,11 +6,11 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Profile;
+import org.springframework.context.annotation.Conditional;
 
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
-@Profile("development & !production")
+@Conditional(AuthenticationProfile.class)
 @ConditionalOnProperty(name = {"gjn.auth.registration-enabled", "gjn.auth.jwt-enabled"}, havingValue = "true")
 public @interface JwtEnabled {
 }

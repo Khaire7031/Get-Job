@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$NeonCli,
     [Parameter(Mandatory)][string]$PostgresDriver,
-    [ValidateSet('RotateMarker', 'Test', 'Benchmark')][string]$Mode = 'Test',
+    [string]$Maven = '.\mvnw.cmd',
+    [ValidateSet('RotateMarker', 'Verify', 'Test', 'Benchmark')][string]$Mode = 'Test',
     [ValidatePattern('^[A-Za-z][A-Za-z0-9]*$')][string[]]$TestMethods
 )
 
@@ -122,7 +123,7 @@ try {
         try {
             # Windows PowerShell can present redirected native stderr as a PowerShell error.
             $ErrorActionPreference = 'Continue'
-            & .\mvnw.cmd -o -Pauth-postgres-integration "-Dtest=$testSelector" @benchmarkOptions test 2>&1 |
+            & $Maven -o -Pauth-postgres-integration "-Dtest=$testSelector" @benchmarkOptions test 2>&1 |
                 ForEach-Object {
                     if ("$_" -notmatch '(?i)(?:jdbc:)?postgres(?:ql)?://') { $_ }
                 }

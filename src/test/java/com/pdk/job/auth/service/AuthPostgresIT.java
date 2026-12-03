@@ -129,6 +129,12 @@ class AuthPostgresIT {
     }
 
     @Test
+    @Timeout(240)
+    void productionCandidatePermissionsEnforceLeastPrivilege() throws Exception {
+        CandidatePermissionFixture.verify(fixture, admin);
+    }
+
+    @Test
     @Timeout(120) // This case performs two Flyway runs over the remote link.
     void freshMigrationAndUpgradeFromPopulatedV1() {
         assertEquals(10, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")

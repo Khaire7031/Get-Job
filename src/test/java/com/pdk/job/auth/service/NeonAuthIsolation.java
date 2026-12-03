@@ -59,6 +59,11 @@ final class NeonAuthIsolation {
                     verifyStoredMarker(connection, marker);
                     System.out.println("Independent marker match: PASS.");
                     try (var statement = connection.createStatement();
+                         var rows = statement.executeQuery("SELECT rolcreaterole FROM pg_roles WHERE rolname = current_user")) {
+                        rows.next();
+                        System.out.println("Integration role can create a disposable SQL role: " + rows.getBoolean(1) + ".");
+                    }
+                    try (var statement = connection.createStatement();
                          var rows = statement.executeQuery("""
                                  SELECT count(*) FROM pg_namespace
                                  WHERE nspname ~ '^gjn_it_[0-9a-f]{32}$'

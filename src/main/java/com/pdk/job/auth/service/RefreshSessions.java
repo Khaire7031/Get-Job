@@ -12,8 +12,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.pdk.job.auth.config.JwtEnabled;
+import com.pdk.job.auth.config.AuthenticationProfile;
 import com.pdk.job.auth.dto.AuthenticatedUser;
+import com.pdk.job.controller.ApiFailure;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -31,6 +35,7 @@ public class RefreshSessions {
     private final Duration absoluteTtl;
     private final Duration idleTtl;
     private final String dummyHash;
+    private boolean candidateOnly;
 
     public RefreshSessions(JdbcClient db, Clock clock, SecureRandom random, PasswordEncoder passwords, JwtTokens jwt,
             @Value("${gjn.auth.refresh-absolute-ttl:P7D}") Duration absoluteTtl,
@@ -48,12 +53,18 @@ public class RefreshSessions {
         this.dummyHash = passwords.encode(UUID.randomUUID().toString());
     }
 
+    @Autowired
+    void configureProfile(Environment environment) {
+        candidateOnly = AuthenticationProfile.production(environment);
+    }
+
     @Transactional
     public Optional<Grant> login(String email, String password) {
         var credentials = db.sql("""
                 SELECT id, password_hash FROM users WHERE normalized_email = :email
                     AND status = 'ACTIVE' AND email_verified_at IS NOT NULL
-                """).param("email", email).query((rs, row) ->
+                    AND (NOT :candidateOnly OR role = 'CANDIDATE')
+                """).param("email", email).param("candidateOnly", candidateOnly).query((rs, row) ->
                 new Credentials(rs.getObject("id", UUID.class), rs.getString("password_hash"))).optional().orElse(null);
         String hash = credentials == null ? null : credentials.hash();
         if (!passwords.matches(password, hash == null ? dummyHash : hash) || hash == null) {
@@ -61,12 +72,17 @@ public class RefreshSessions {
         }
         var user = db.sql("""
                 SELECT id, full_name, email, role FROM users WHERE id = :id AND password_hash = :hash
-                    AND status = 'ACTIVE' AND email_verified_at IS NOT NULL FOR SHARE
-                """).param("id", credentials.id()).param("hash", hash).query(RefreshSessions::user).optional();
+                    AND status = 'ACTIVE' AND email_verified_at IS NOT NULL
+                    AND (NOT :candidateOnly OR role = 'CANDIDATE') FOR SHARE
+                """).param("id", credentials.id()).param("hash", hash).param("candidateOnly", candidateOnly)
+                .query(RefreshSessions::user).optional();
         return user.map(this::start);
     }
 
     Grant start(AuthenticatedUser account) {
+        if (candidateOnly && !"CANDIDATE".equals(account.role())) {
+            throw new ApiFailure(401, "invalid_credentials", "Invalid credentials.");
+        }
         UUID session = UUID.randomUUID();
         OffsetDateTime now = now();
         OffsetDateTime deadline = now.plus(absoluteTtl);
@@ -133,15 +149,18 @@ public class RefreshSessions {
                 WHERE u.id = :user AND s.id = :session AND s.revoked_at IS NULL
                     AND s.absolute_expires_at > :now AND s.last_activity_at > :idle
                     AND u.status = 'ACTIVE' AND u.email_verified_at IS NOT NULL
+                    AND (NOT :candidateOnly OR u.role = 'CANDIDATE')
                 """).param("user", userId).param("session", sessionId).param("now", now)
-                .param("idle", now.minus(idleTtl)).query(RefreshSessions::user).optional();
+                .param("idle", now.minus(idleTtl)).param("candidateOnly", candidateOnly)
+                .query(RefreshSessions::user).optional();
     }
 
     private Optional<AuthenticatedUser> activeUser(UUID id) {
         return db.sql("""
                 SELECT id, full_name, email, role FROM users
                 WHERE id = :id AND status = 'ACTIVE' AND email_verified_at IS NOT NULL
-                """).param("id", id).query(RefreshSessions::user).optional();
+                    AND (NOT :candidateOnly OR role = 'CANDIDATE')
+                """).param("id", id).param("candidateOnly", candidateOnly).query(RefreshSessions::user).optional();
     }
 
     private Optional<Session> lockSession(byte[] digest) {

@@ -70,7 +70,7 @@ class GoogleAccountsTest {
     void passwordAndMailboxProofAreRequiredAndIdentityConflictsFail() {
         var user = new AuthenticatedUser(UUID.randomUUID(), "Candidate", EMAIL, "CANDIDATE", true);
         var hash = db.sql(contains("SELECT password_hash")).param("id", user.id()).param("email", EMAIL)
-                .query(String.class);
+                .param("role", "CANDIDATE").query(String.class);
         when(hash.optional()).thenReturn(Optional.empty(), Optional.of("hash"), Optional.of("hash"), Optional.of("hash"));
         when(passwords.matches("current", "hash")).thenReturn(true);
         when(insertIdentity().update()).thenReturn(1, 0);

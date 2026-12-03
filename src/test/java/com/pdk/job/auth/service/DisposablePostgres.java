@@ -68,6 +68,17 @@ final class DisposablePostgres {
     }
 
     HikariDataSource pool(String schema) {
+        return pool(schema, ROLE, password);
+    }
+
+    HikariDataSource runtimePool(String schema, String role, String credential) {
+        if (!role.matches("gjn_rt_[0-9a-f]{32}")) {
+            throw new IllegalArgumentException("Invalid generated integration role.");
+        }
+        return pool(schema, role, credential);
+    }
+
+    private HikariDataSource pool(String schema, String role, String credential) {
         if (schema != null) {
             requireGeneratedSchema(schema);
         }
@@ -76,8 +87,8 @@ final class DisposablePostgres {
         if (schema != null) {
             config.setSchema(schema);
         }
-        config.setUsername(ROLE);
-        config.setPassword(password);
+        config.setUsername(role);
+        config.setPassword(credential);
         config.addDataSourceProperty("logServerErrorDetail", "false");
         config.setMaximumPoolSize(schema == null ? 1 : 4);
         config.setMinimumIdle(0);

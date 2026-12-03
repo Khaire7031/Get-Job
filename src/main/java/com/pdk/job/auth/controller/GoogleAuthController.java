@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.pdk.job.auth.config.GoogleSignInEnabled;
+import com.pdk.job.auth.config.ApiSecurityConfig;
 import com.pdk.job.auth.dto.AuthRequestBody;
 import com.pdk.job.auth.dto.AuthenticatedUser;
 import com.pdk.job.auth.dto.RegistrationRequest;
@@ -138,7 +139,9 @@ public class GoogleAuthController {
 
     private void guard(HttpServletRequest request, HttpServletResponse response) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        if (!request.isSecure() || request.getHeader(HttpHeaders.ORIGIN) == null || CorsUtils.isCorsRequest(request)) {
+        boolean verifiedProxyOrigin = Boolean.TRUE.equals(request.getAttribute(ApiSecurityConfig.VERIFIED_BROWSER_ORIGIN));
+        if (!verifiedProxyOrigin && (!request.isSecure() || request.getHeader(HttpHeaders.ORIGIN) == null
+                || CorsUtils.isCorsRequest(request))) {
             throw new ApiFailure(403, "forbidden", "A same-origin HTTPS request is required.");
         }
         if (!limits.allowIp(request.getRemoteAddr())) {
