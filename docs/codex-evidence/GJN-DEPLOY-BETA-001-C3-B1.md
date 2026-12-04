@@ -1,0 +1,7 @@
+﻿# GJN-DEPLOY-BETA-001-C3-B1
+
+- As release owner, I need an import file with the pinned production runtime connection and candidate authentication, OTP delivery and Google Sign-In disabled. Local verification matched the JDBC URL and login to the Windows owner handoff and populated the runtime password. A sandboxed DPAPI attempt failed. The owner-context retry succeeded without displaying values.
+- As frontend maintainer, I need the same proxy secret on both servers. Codex generated a 32-byte random proxy secret and recorded a key-only transfer procedure in ignored local evidence. The frontend repository was outside this milestone.
+- The PowerShell dotenv check verified syntax and unique assignments in all four files, the 19-key Render set, and distinct signing and HMAC keys with at least 32 decoded bytes. Existing production signing and HMAC keys were reused. The tracked example documents the production-only variable with an empty value.
+- The owner retained the platform Gmail identity and accepted seven-day refresh-token validity for temporary testing. Safe replacement credentials were unavailable. The three Gmail OAuth assignments are blank pending owner entry. Hosted import, email delivery and authentication activation remain pending.
+- Git checks covered ignore rules and actual environment-file history. No remote database operation, migration, test suite or hosted setting change was needed.
