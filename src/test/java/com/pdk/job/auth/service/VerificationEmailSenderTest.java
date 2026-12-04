@@ -9,6 +9,7 @@ import java.util.UUID;
 import com.google.api.services.gmail.Gmail;
 import com.google.api.services.gmail.model.Message;
 import com.pdk.job.service.EmailService.AuthorizedGmailClient;
+import com.pdk.job.service.EmailService.PlatformMailSettings;
 import jakarta.mail.Session;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
@@ -33,7 +34,8 @@ class VerificationEmailSenderTest {
         when(gmail.users().messages().send(eq("me"), capture.capture())).thenReturn(send);
 
         UUID reference = UUID.randomUUID();
-        var service = new VerificationEmailSender(factory, "test-id", "test-secret", "test-refresh", "sender@example.com");
+        var service = new VerificationEmailSender(factory, new PlatformMailSettings("test-id", "test-secret",
+                "test-refresh", "sender@example.com", "Platform Mail", "reply@example.com", "help@example.com"), true);
         var issued = new VerificationChallengeService.Issued(reference, "000042", Duration.ofMinutes(7));
         if (reset) {
             service.sendPasswordReset("Example <Candidate>", "candidate@example.com", issued);
@@ -46,12 +48,12 @@ class VerificationEmailSenderTest {
                 new ByteArrayInputStream(Base64.getUrlDecoder().decode(capture.getValue().getRaw())));
         InternetAddress from = (InternetAddress) mail.getFrom()[0];
         assertEquals("sender@example.com", from.getAddress());
-        assertEquals("Get Job Now", from.getPersonal());
+        assertEquals("Platform Mail", from.getPersonal());
         assertEquals(1, mail.getAllRecipients().length);
         assertEquals("candidate@example.com", ((InternetAddress) mail.getAllRecipients()[0]).getAddress());
         assertNull(mail.getRecipients(jakarta.mail.Message.RecipientType.CC));
         assertNull(mail.getRecipients(jakarta.mail.Message.RecipientType.BCC));
-        assertNull(mail.getHeader("Reply-To"));
+        assertEquals("reply@example.com", ((InternetAddress) mail.getReplyTo()[0]).getAddress());
         assertEquals(reset ? "Reset your password \u2013 Get Job Now" : "Verify your email address \u2013 Get Job Now", mail.getSubject());
         assertTrue(mail.isMimeType("multipart/alternative"));
 
@@ -61,6 +63,7 @@ class VerificationEmailSenderTest {
         String text = (String) alternative.getBodyPart(0).getContent();
         assertTrue(text.contains("000042"));
         assertTrue(text.contains("7 minutes"));
+        assertTrue(text.contains("help@example.com"));
         assertEquals(!reset, text.contains(reference.toString()));
         var related = (MimeMultipart) alternative.getBodyPart(1).getContent();
         assertEquals(2, related.getCount());
@@ -69,6 +72,7 @@ class VerificationEmailSenderTest {
         assertTrue(html.contains("Example &lt;Candidate&gt;"));
         assertTrue(html.contains("000042"));
         assertTrue(html.contains("7 minutes"));
+        assertTrue(html.contains("help@example.com"));
         assertTrue(html.contains("cid:verification-logo@get-job-now"));
         assertTrue(related.getBodyPart(1).isMimeType("image/jpeg"));
         assertEquals("inline", related.getBodyPart(1).getDisposition());
@@ -77,7 +81,9 @@ class VerificationEmailSenderTest {
     @Test
     void missingConfigurationDoesNotCallGmail() {
         var factory = mock(AuthorizedGmailClient.class);
-        var service = new VerificationEmailSender(factory, "", "", "", "sender@example.com");
+        var settings = new PlatformMailSettings("", "", "", "", "", "", "");
+        assertThrows(IllegalStateException.class, () -> new VerificationEmailSender(factory, settings, true));
+        var service = new VerificationEmailSender(factory, settings, false);
         assertThrows(IllegalStateException.class, () -> service.send("Candidate", "candidate@example.com",
                 new VerificationChallengeService.Issued(UUID.randomUUID(), "000042", Duration.ofSeconds(45))));
         verifyNoInteractions(factory);

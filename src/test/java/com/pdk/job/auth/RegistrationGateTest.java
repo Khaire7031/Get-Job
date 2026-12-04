@@ -11,6 +11,7 @@ import com.pdk.job.auth.service.AuthRateLimiter;
 import com.pdk.job.auth.service.VerificationEmailDelivery;
 import com.pdk.job.auth.service.VerificationEmailSender;
 import com.pdk.job.auth.service.VerificationChallengeService;
+import com.pdk.job.service.EmailService.PlatformMailSettings;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
@@ -43,7 +44,7 @@ class RegistrationGateTest {
                 org.springframework.boot.convert.ApplicationConversionService.getSharedInstance());
         context.registerBean(UserRepository.class, () -> mock(UserRepository.class));
         context.registerBean(JdbcClient.class, () -> mock(JdbcClient.class));
-        context.register(RegistrationConfig.class, VerificationChallengeService.class,
+        context.register(PlatformMailSettings.class, RegistrationConfig.class, VerificationChallengeService.class,
                 RegistrationService.class, AuthRateLimiter.class, VerificationEmailDelivery.class, VerificationEmailSender.class, AuthController.class);
         context.refresh();
         return context;

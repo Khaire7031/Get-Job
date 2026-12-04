@@ -1,7 +1,6 @@
 package com.pdk.job.service.EmailService;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -16,35 +15,22 @@ import jakarta.mail.internet.InternetAddress;
 public class EmailService {
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(EmailService.class);
     private final JobPostService jobs;
-    private final String clientId;
-    private final String clientSecret;
-    private final String refreshToken;
-    private final String sender;
-    private final String support;
+    private final PlatformMailSettings settings;
     private final ResumeValidator resumes;
     private final EmailTemplate template;
     private final MimeMessageBuilder mime = new MimeMessageBuilder();
     private final GmailClientFactory gmailClientFactory;
 
     @Autowired
-    public EmailService(JobPostService jobs, @Value("${google.oauth.client-id}") String clientId,
-            @Value("${google.oauth.client-secret}") String clientSecret,
-            @Value("${google.oauth.refresh-token}") String refreshToken,
-            @Value("${email.sender}") String sender, @Value("${email.support}") String support,
-            ResumeValidator resumes, EmailTemplate template) {
-        this(jobs, clientId, clientSecret, refreshToken, sender, support, resumes, template,
-                new AuthorizedGmailClient()::create);
+    public EmailService(JobPostService jobs, PlatformMailSettings settings, ResumeValidator resumes,
+            EmailTemplate template) {
+        this(jobs, settings, resumes, template, new AuthorizedGmailClient()::create);
     }
 
-    EmailService(JobPostService jobs, String clientId, String clientSecret, String refreshToken,
-            String sender, String support, ResumeValidator resumes, EmailTemplate template,
-            GmailClientFactory gmailClientFactory) {
+    EmailService(JobPostService jobs, PlatformMailSettings settings, ResumeValidator resumes,
+            EmailTemplate template, GmailClientFactory gmailClientFactory) {
         this.jobs = jobs;
-        this.clientId = clientId;
-        this.clientSecret = clientSecret;
-        this.refreshToken = refreshToken;
-        this.sender = sender;
-        this.support = support;
+        this.settings = settings;
         this.resumes = resumes;
         this.template = template;
         this.gmailClientFactory = gmailClientFactory;
@@ -82,16 +68,16 @@ public class EmailService {
         }
         InternetAddress recruiter = mailbox(job.getHrEmail(), 422, "invalid_recruiter_email",
                 "The job lacks a usable recruiter email address.");
-        if (clientId.isBlank() || clientSecret.isBlank() || refreshToken.isBlank()) {
+        try {
+            settings.requireDeliveryConfiguration();
+        } catch (IllegalStateException invalid) {
             throw configurationUnavailable();
         }
-        InternetAddress authorizedSender = mailbox(sender, 503, "email_unavailable", "Email service is unavailable.");
-        InternetAddress platform = mailbox(support, 503, "email_unavailable", "Email service is unavailable.");
 
-        var message = mime.build(authorizedSender, recruiter, candidate, platform, request.getCandidateName(), subject,
-                template.render(request, job, platform.getAddress()), pdf);
+        var message = mime.build(settings.from(), recruiter, candidate, settings.replyTo(),
+                request.getCandidateName(), subject, template.render(request, job, settings.support().getAddress()), pdf);
         try {
-            var send = gmailClientFactory.create(clientId, clientSecret, refreshToken)
+            var send = gmailClientFactory.create(settings.clientId(), settings.clientSecret(), settings.refreshToken())
                     .users().messages().send("me", message);
             send.execute();
         } catch (Exception upstream) {

@@ -8,6 +8,7 @@ import java.util.Properties;
 import com.google.api.services.gmail.model.Message;
 import com.pdk.job.auth.config.RegistrationEnabled;
 import com.pdk.job.service.EmailService.AuthorizedGmailClient;
+import com.pdk.job.service.EmailService.PlatformMailSettings;
 import jakarta.activation.DataHandler;
 import jakarta.mail.Part;
 import jakarta.mail.Session;
@@ -25,21 +26,15 @@ public class VerificationEmailSender {
     private static final String SUBJECT = "Verify your email address – Get Job Now";
     private static final String LOGO_CID = "verification-logo@get-job-now";
     private final AuthorizedGmailClient gmail;
-    private final String clientId;
-    private final String clientSecret;
-    private final String refreshToken;
-    private final String sender;
+    private final PlatformMailSettings settings;
 
-    public VerificationEmailSender(AuthorizedGmailClient gmail,
-            @Value("${google.oauth.client-id:}") String clientId,
-            @Value("${google.oauth.client-secret:}") String clientSecret,
-            @Value("${google.oauth.refresh-token:}") String refreshToken,
-            @Value("${email.sender:}") String sender) {
+    public VerificationEmailSender(AuthorizedGmailClient gmail, PlatformMailSettings settings,
+            @Value("${gjn.auth.otp-delivery-enabled:false}") boolean deliveryEnabled) {
         this.gmail = gmail;
-        this.clientId = clientId;
-        this.clientSecret = clientSecret;
-        this.refreshToken = refreshToken;
-        this.sender = sender;
+        this.settings = settings;
+        if (deliveryEnabled) {
+            settings.requireDeliveryConfiguration();
+        }
     }
 
     void send(String name, String address, VerificationChallengeService.Issued issued) throws Exception {
@@ -52,11 +47,11 @@ public class VerificationEmailSender {
 
     private void send(String name, String address, VerificationChallengeService.Issued issued, boolean reset)
             throws Exception {
-        if (clientId.isBlank() || clientSecret.isBlank() || refreshToken.isBlank()) {
-            throw new IllegalStateException("Verification email configuration is unavailable.");
-        }
+        settings.requireDeliveryConfiguration();
         MimeMessage mail = new MimeMessage(Session.getInstance(new Properties()));
-        mail.setFrom(new InternetAddress(new InternetAddress(sender, true).getAddress(), "Get Job Now", UTF8));
+        mail.setFrom(settings.from());
+        mail.setReplyTo(new InternetAddress[]{settings.replyTo()});
+        String support = settings.support().getAddress();
         mail.setRecipient(jakarta.mail.Message.RecipientType.TO, new InternetAddress(address, true));
         mail.setSubject(reset ? "Reset your password \u2013 Get Job Now" : SUBJECT, UTF8);
 
@@ -74,9 +69,11 @@ public class VerificationEmailSender {
                 If you did not request a password reset, you can safely ignore this email.
                 Never share this verification code with anyone.
 
+                For help, contact %s.
+
                 Best regards,
                 Get Job Now
-                """.formatted(name, issued.code(), validity) : """
+                """.formatted(name, issued.code(), validity, support) : """
                 Hi %s,
 
                 Welcome to Get Job Now! Use the verification code below to complete your registration.
@@ -90,13 +87,16 @@ public class VerificationEmailSender {
 
                 If you did not request this verification, you can safely ignore this email.
 
+                For help, contact %s.
+
                 Best regards,
                 Team Get Job Now
-                """.formatted(name, issued.code(), validity, issued.id()), UTF8);
+                """.formatted(name, issued.code(), validity, issued.id(), support), UTF8);
         var template = new ClassPathResource(reset ? "templates/password-reset-email.html" : "templates/verification-email.html");
         MimeBodyPart html = new MimeBodyPart();
         html.setText(template.getContentAsString(StandardCharsets.UTF_8).formatted(
-                LOGO_CID, HtmlUtils.htmlEscape(name), HtmlUtils.htmlEscape(issued.code()), HtmlUtils.htmlEscape(validity), issued.id()), UTF8, "html");
+                LOGO_CID, HtmlUtils.htmlEscape(name), HtmlUtils.htmlEscape(issued.code()), HtmlUtils.htmlEscape(validity),
+                issued.id(), HtmlUtils.htmlEscape(support)), UTF8, "html");
 
         MimeBodyPart logo = new MimeBodyPart();
         var bytes = new ClassPathResource("photos/Get Job Now Logo.jpg").getContentAsByteArray();
@@ -117,7 +117,8 @@ public class VerificationEmailSender {
         var output = new ByteArrayOutputStream();
         mail.writeTo(output);
         var message = new Message().setRaw(Base64.getUrlEncoder().withoutPadding().encodeToString(output.toByteArray()));
-        gmail.create(clientId, clientSecret, refreshToken).users().messages().send("me", message).execute();
+        gmail.create(settings.clientId(), settings.clientSecret(), settings.refreshToken())
+                .users().messages().send("me", message).execute();
     }
 
     private static String quantity(long count, String unit) {

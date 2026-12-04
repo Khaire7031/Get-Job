@@ -29,6 +29,12 @@ D = development. A = Stage A staging. P = current health-only production. Future
 
 Spring enforces Flyway off, clean disabled and Hibernate validation in A/P through its early deployment guard. Keep parallel datasource settings, config imports and Flyway credentials out of Render. The SQLite importer uses `MIGRATION_EXPECTED_DB_ROLE` for an independent role check. External Flyway uses its own `FLYWAY_URL`, `FLYWAY_USER`, `FLYWAY_PASSWORD` and other command settings. Admin provisioning variables are for the separate CLI process. [Spring environment binding](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.relaxed-binding.environment-variables) · [Admin guide](../setup/admin-provisioning-guide.md)
 
+## Platform email and candidate activation
+
+Set `MAIL_SENDER_EMAIL` to the authorized Gmail account or Gmail-verified sending alias. Set `MAIL_SENDER_NAME` for the From display name, `MAIL_REPLY_TO` for replies and `SUPPORT_EMAIL` for template contact information. The default display name is Get Job Now and absent reply and support addresses inherit the sender. When OTP delivery is enabled for authentication, startup validates the mail settings and requires the separate Gmail OAuth client ID, secret and refresh token. Health-only startup can omit all mail settings.
+
+The production candidate gate and the OTP delivery and Google Sign-In gates default off. Use the milestone checklist for credential rotation, the ignored Render import scaffold and the approved activation sequence. [Production readiness checklist](../codex-evidence/GJN-DEPLOY-BETA-001-A.md)
+
 ## Owner checklist
 
 1. Confirm `SPRING_PROFILES_ACTIVE=staging`, the Render-provided port and application defaults.

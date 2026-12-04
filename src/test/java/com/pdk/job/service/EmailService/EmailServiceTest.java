@@ -24,7 +24,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class EmailServiceTest {
-    private static final String SENDER = "letsgethired.contact@gmail.com";
+    private static final String SENDER = "sender@example.com";
     private static final UUID ID = UUID.fromString("00000000-0000-4000-8000-000000000001");
     private final JobPostService jobs = mock(JobPostService.class);
     private final EmailService.GmailClientFactory factory = mock(EmailService.GmailClientFactory.class);
@@ -65,7 +65,8 @@ class EmailServiceTest {
     }
 
     private EmailService service(String client, String secret, String token, String sender) throws IOException {
-        return new EmailService(jobs, client, secret, token, sender, SENDER,
+        return new EmailService(jobs, new PlatformMailSettings(client, secret, token, sender, "Platform Mail",
+                SENDER, "help@example.com"),
                 new ResumeValidator(DataSize.ofMegabytes(5)), EmailTemplateTest.template(), factory);
     }
 
@@ -192,7 +193,7 @@ class EmailServiceTest {
         mockSend();
         MimeMessage message = sendAndParse();
         assertThat(mailboxes(message.getFrom())).containsExactly(SENDER);
-        assertThat(((InternetAddress) message.getFrom()[0]).getPersonal()).isEqualTo("Zoë Example");
+        assertThat(((InternetAddress) message.getFrom()[0]).getPersonal()).isEqualTo("Platform Mail");
         assertThat(mailboxes(message.getRecipients(jakarta.mail.Message.RecipientType.TO))).containsExactly("recruiter@example.com");
         assertThat(mailboxes(message.getRecipients(jakarta.mail.Message.RecipientType.CC))).containsExactly("candidate@example.com");
         assertThat(mailboxes(message.getReplyTo())).containsExactly("candidate@example.com", SENDER);
@@ -218,6 +219,7 @@ class EmailServiceTest {
         MimeMultipart related = (MimeMultipart) alternative.getBodyPart(1).getContent();
         assertThat(related.getBodyPart(0).isMimeType("text/html")).isTrue();
         String html = (String) related.getBodyPart(0).getContent();
+        assertThat(html).contains("mailto:help@example.com");
         Set<String> ids = new HashSet<>();
         for (int i = 1; i < related.getCount(); i++) {
             MimeBodyPart part = (MimeBodyPart) related.getBodyPart(i);

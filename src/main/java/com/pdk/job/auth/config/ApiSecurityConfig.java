@@ -75,13 +75,6 @@ public class ApiSecurityConfig {
                 throw new IllegalStateException("Production candidate authentication requires " + flag);
             }
         }
-        for (String setting : List.of("google.oauth.client-id", "google.oauth.client-secret",
-                "google.oauth.refresh-token", "email.sender")) {
-            String value = env.getProperty(setting, "");
-            if (value.isBlank() || value.startsWith("REPLACE_WITH_")) {
-                throw new IllegalStateException("Production candidate authentication requires " + setting);
-            }
-        }
         if (env.getProperty("gjn.auth.admin-password-recovery-enabled", Boolean.class, false)
                 || !"none".equals(env.getProperty("server.forward-headers-strategy"))) {
             throw new IllegalStateException("Production authentication requires administrator recovery and forwarded headers to be disabled.");

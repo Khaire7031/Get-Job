@@ -19,7 +19,7 @@ final class MimeMessageBuilder {
             InternetAddress platform, String name, String subject, EmailTemplate.Rendered rendered, byte[] resume)
             throws MessagingException, IOException {
         MimeMessage message = new MimeMessage(Session.getInstance(new Properties()));
-        message.setFrom(new InternetAddress(sender.getAddress(), name, UTF8));
+        message.setFrom(sender);
         message.setRecipient(jakarta.mail.Message.RecipientType.TO, recruiter);
         if (!same(recruiter, candidate)) {
             message.setRecipient(jakarta.mail.Message.RecipientType.CC, candidate);
