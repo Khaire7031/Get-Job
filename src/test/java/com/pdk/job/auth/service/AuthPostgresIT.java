@@ -1168,11 +1168,12 @@ class AuthPostgresIT {
 
     @Test
     @Timeout(120)
-    void productionApplicationStartsAgainstV10AndDeniesJobRoutes() throws Exception {
+    void productionApplicationStartsAgainstV12AndDeniesJobRoutes() throws Exception {
         String productionSchema = fixture.newSchema();
         fixture.create(admin, productionSchema);
         try (var pool = fixture.pool(productionSchema)) {
             fixture.flyway(pool, productionSchema, "10").migrate();
+            assertEquals(2, fixture.flyway(pool, productionSchema, "12").migrate().migrationsExecuted);
             // The production environment processor validates synthetic deployment settings.
             // The application uses the existing identity-verified fixture for all database I/O.
             var environment = new org.springframework.core.env.StandardEnvironment();
@@ -1206,7 +1207,7 @@ class AuthPostgresIT {
                     assertEquals(401, client.send(request, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
                 }
             }
-            assertEquals(10, JdbcClient.create(pool).sql("""
+            assertEquals(12, JdbcClient.create(pool).sql("""
                     SELECT count(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success
                     """).query(Integer.class).single());
         } finally {

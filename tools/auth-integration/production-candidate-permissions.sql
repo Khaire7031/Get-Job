@@ -1,16 +1,29 @@
 -- Run as the schema owner on an approved target only, with ON_ERROR_STOP enabled.
+-- Capture the no-grant and read-only baseline before using the paired rollback.
 -- Existing CONNECT and public schema USAGE are prerequisites. No sequences are used.
 BEGIN;
 
+-- Candidate registration supplies role explicitly. Enforce the allowed value
+-- at the database boundary as well as in the application.
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_class WHERE oid = 'public.users'::regclass AND relrowsecurity)
+       OR EXISTS (SELECT FROM pg_policy WHERE polrelid = 'public.users'::regclass) THEN
+        RAISE EXCEPTION 'Existing users row policies require a separate review';
+    END IF;
+END
+$$;
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+CREATE POLICY gjn_candidate_users ON public.users
+    TO gjn_production_runtime
+    USING (role = 'CANDIDATE') WITH CHECK (role = 'CANDIDATE');
+
 GRANT SELECT (id, full_name, email, normalized_email, password_hash, role, status, email_verified_at,
               registration_digest, registration_expires_at, registration_challenge_id),
-      INSERT (id, full_name, email, normalized_email, password_hash, role, status, email_verified_at),
+      INSERT (id, full_name, email, normalized_email, password_hash, role, status),
       UPDATE (full_name, email, password_hash, status, email_verified_at, updated_at, registration_digest,
               registration_expires_at, registration_challenge_id)
 ON public.users TO gjn_production_runtime;
-
-GRANT SELECT (user_id, provider, provider_subject), INSERT (id, user_id, provider, provider_subject)
-ON public.user_identities TO gjn_production_runtime;
 
 GRANT SELECT (id, user_id, purpose, challenge_digest, created_at, expires_at, max_attempts,
               attempt_count, consumed_at, invalidated_at),
@@ -31,10 +44,6 @@ GRANT SELECT (id, session_id, token_digest, expires_at, consumed_at, revoked_at)
       INSERT (id, session_id, token_digest, created_at, expires_at),
       UPDATE (consumed_at, revoked_at, replaced_by_token_id)
 ON public.refresh_tokens TO gjn_production_runtime;
-
-GRANT SELECT (proof_digest, expires_at, otp_digest, failed_attempts),
-      INSERT (proof_digest, expires_at, otp_digest), UPDATE (failed_attempts), DELETE
-ON public.google_auth_attempts TO gjn_production_runtime;
 
 GRANT SELECT (user_id, challenge_id, browser_digest, expires_at, authorization_digest),
       INSERT (user_id, challenge_id, browser_digest, expires_at),
@@ -59,6 +68,9 @@ BEGIN
        OR has_column_privilege('gjn_production_runtime', 'public.users', 'role', 'UPDATE')
        OR has_any_column_privilege('gjn_production_runtime', 'public.admin_provisioning_audit', 'SELECT,INSERT,UPDATE,REFERENCES')
        OR has_any_column_privilege('gjn_production_runtime', 'public.password_reset_audit', 'SELECT,INSERT,UPDATE,REFERENCES')
+       OR has_any_column_privilege('gjn_production_runtime', 'public.user_identities', 'SELECT,INSERT,UPDATE,REFERENCES')
+       OR has_any_column_privilege('gjn_production_runtime', 'public.google_auth_attempts', 'SELECT,INSERT,UPDATE,REFERENCES')
+       OR has_table_privilege('gjn_production_runtime', 'public.google_auth_attempts', 'DELETE,TRUNCATE,TRIGGER')
        OR EXISTS (
            SELECT FROM pg_roles WHERE rolname = 'gjn_production_runtime'
            AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)

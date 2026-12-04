@@ -20,7 +20,15 @@ final class CandidatePermissionFixture {
         fixture.create(owner, schema);
         boolean createdRole = false;
         try (var migration = fixture.pool(schema); var admin = migration.getConnection()) {
-            fixture.flyway(migration, schema, null).migrate();
+            fixture.flyway(migration, schema, "10").migrate();
+            execute(admin, """
+                    INSERT INTO users (id, full_name, email, normalized_email, role, status)
+                    VALUES ('00000000-0000-4000-8000-000000000008', 'Fixture Admin',
+                        'admin@example.invalid', 'admin@example.invalid', 'ADMIN', 'DISABLED')
+                    """);
+            var latest = fixture.flyway(migration, schema, "12");
+            assertEquals(2, latest.migrate().migrationsExecuted);
+            latest.validate();
             try {
                 execute(admin, "CREATE ROLE " + role + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE"
                         + " NOREPLICATION NOBYPASSRLS PASSWORD '" + password + "'");
@@ -47,8 +55,26 @@ final class CandidatePermissionFixture {
                         + " AND session_user = current_user AND current_setting('default_transaction_read_only') = 'off'"
                         + " AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)"));
                 exerciseCandidateWrites(connection);
+                assertEquals(0, number(connection, "SELECT count(*) FROM users WHERE role = 'ADMIN'"));
+                assertEquals(0, number(connection, """
+                        WITH changed AS (UPDATE users SET full_name = 'Unexpected'
+                            WHERE role = 'ADMIN' RETURNING id) SELECT count(*) FROM changed
+                        """));
+                execute(connection, "SET row_security = off");
+                assertEquals("42501", assertThrows(SQLException.class,
+                        () -> number(connection, "SELECT count(*) FROM users")).getSQLState());
+                execute(connection, "RESET row_security");
+                for (String denied : new String[]{"SET ROLE gjn_auth_it", "ALTER TABLE users DISABLE ROW LEVEL SECURITY"}) {
+                    assertEquals("42501", assertThrows(SQLException.class, () -> execute(connection, denied)).getSQLState());
+                }
+                assertEquals("42501", assertThrows(SQLException.class, () -> execute(connection, """
+                        INSERT INTO users (id, full_name, email, normalized_email, role, status)
+                        VALUES ('00000000-0000-4000-8000-000000000009', 'Denied',
+                            'denied@example.invalid', 'denied@example.invalid', 'ADMIN', 'DISABLED')
+                        """)).getSQLState());
                 for (String denied : new String[]{"SELECT id FROM job_posts", "SELECT id FROM admin_provisioning_audit",
                         "SELECT id FROM password_reset_audit", "SELECT installed_rank FROM flyway_schema_history",
+                        "SELECT user_id FROM user_identities", "DELETE FROM google_auth_attempts",
                         "UPDATE users SET role = 'ADMIN'", "DELETE FROM users", "CREATE TABLE " + schema + ".denied (id int)"}) {
                     assertEquals("42501", assertThrows(SQLException.class, () -> execute(connection, denied)).getSQLState());
                 }
@@ -56,6 +82,27 @@ final class CandidatePermissionFixture {
                         + " WHERE rolname = session_user AND has_database_privilege(rolname, current_database(), 'CREATE')"));
                 System.out.println("AUTH009 grants, fresh-login transaction defaults, candidate DML and denial checks: PASS.");
             }
+            assertEquals(1, number(admin, "SELECT count(*) FROM users WHERE role = 'ADMIN' AND full_name = 'Fixture Admin'"));
+            String rollbackScript = Files.readString(Path.of("tools/auth-integration/production-candidate-permissions-rollback.sql"))
+                    .replace("gjn_production_runtime", role).replace("IN DATABASE neondb", "IN DATABASE gjn_auth_integration")
+                    .replace("public.", schema + ".");
+            execute(admin, rollbackScript);
+            try (var runtime = fixture.runtimePool(schema, role, password); var connection = runtime.getConnection()) {
+                assertEquals(1, number(connection, "SELECT count(*) FROM pg_roles WHERE rolname = session_user"
+                        + " AND current_setting('default_transaction_read_only') = 'on'"));
+                assertEquals(0, number(connection, """
+                        SELECT count(*) FROM pg_class
+                        WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r'
+                          AND (has_any_column_privilege(oid, 'SELECT,INSERT,UPDATE,REFERENCES')
+                               OR has_table_privilege(oid, 'DELETE,TRUNCATE,TRIGGER'))
+                        """));
+            }
+            assertEquals(0, number(admin, """
+                    SELECT count(*) FROM pg_class WHERE oid = 'users'::regclass AND relrowsecurity
+                    """));
+            assertEquals(0, number(admin, "SELECT count(*) FROM pg_policy WHERE polrelid = 'users'::regclass"));
+            assertEquals(2, number(admin, "SELECT count(*) FROM users"));
+            System.out.println("Candidate-only row policy, privilege rollback and preserved fixtures: PASS.");
         } finally {
             fixture.drop(owner, schema);
             if (createdRole) {
@@ -104,13 +151,6 @@ final class CandidatePermissionFixture {
                     WHERE t.token_digest = decode(repeat('03', 32), 'hex') FOR UPDATE OF s;
                 UPDATE refresh_tokens SET consumed_at = now();
                 UPDATE refresh_sessions SET last_activity_at = now();
-                INSERT INTO user_identities (id, user_id, provider, provider_subject)
-                VALUES ('00000000-0000-4000-8000-000000000005', '00000000-0000-4000-8000-000000000001',
-                    'GOOGLE', 'auth009-fixture') ON CONFLICT DO NOTHING;
-                INSERT INTO google_auth_attempts (proof_digest, expires_at)
-                VALUES (decode(repeat('04', 32), 'hex'), now() + interval '5 minutes');
-                UPDATE google_auth_attempts SET failed_attempts = failed_attempts + 1;
-                DELETE FROM google_auth_attempts WHERE proof_digest = decode(repeat('04', 32), 'hex');
                 INSERT INTO verification_challenges
                     (id, user_id, purpose, challenge_digest, created_at, expires_at, max_attempts)
                 VALUES ('00000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000001',
@@ -126,7 +166,6 @@ final class CandidatePermissionFixture {
                 """);
         assertEquals(1, number(connection, "SELECT count(*) FROM users WHERE password_hash = 'synthetic-new-hash'"));
         assertEquals(1, number(connection, "SELECT count(*) FROM refresh_sessions WHERE revoked_at IS NOT NULL"));
-        assertEquals(1, number(connection, "SELECT count(*) FROM user_identities WHERE provider_subject = 'auth009-fixture'"));
         assertEquals(1, number(connection, "SELECT count(*) FROM auth_abuse_counters WHERE request_count = 2"));
         assertEquals(0, number(connection, "SELECT count(*) FROM password_reset_attempts"));
     }

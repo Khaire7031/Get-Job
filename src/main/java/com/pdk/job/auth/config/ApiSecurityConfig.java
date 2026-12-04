@@ -2,6 +2,8 @@ package com.pdk.job.auth.config;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
@@ -43,6 +45,9 @@ import org.springframework.web.filter.CorsFilter;
 @EnableWebSecurity
 public class ApiSecurityConfig {
     public static final String VERIFIED_BROWSER_ORIGIN = ApiSecurityConfig.class.getName() + ".verifiedOrigin";
+    static final String BETA_PROXY_HEADER = "X-GJN-Beta-Proxy";
+    private static final PathPatternRequestMatcher AUTH_PATH =
+            PathPatternRequestMatcher.withDefaults().matcher("/api/auth/**");
 
     @Bean
     DelegatingFilterProxyRegistrationBean apiSecurityFilterRegistration() {
@@ -93,7 +98,7 @@ public class ApiSecurityConfig {
     }
 
     private static boolean authPath(jakarta.servlet.http.HttpServletRequest request) {
-        return request.getRequestURI().substring(request.getContextPath().length()).startsWith("/api/auth/");
+        return AUTH_PATH.matches(request);
     }
 
     @Bean
@@ -225,12 +230,28 @@ public class ApiSecurityConfig {
     private static void common(HttpSecurity http, CorsConfigurationSource cors, Environment env) {
         if (AuthenticationProfile.candidateEnabled(env)) {
             String origin = env.getRequiredProperty("gjn.auth.production-browser-origin");
+            String proxySecret = env.getProperty("gjn.auth.production-beta-proxy-secret", "");
+            if (!proxySecret.matches("[0-9a-f]{64}")) {
+                throw new IllegalStateException("Production candidate authentication requires a 32-byte hex beta proxy secret.");
+            }
+            byte[] expectedSecret = proxySecret.getBytes(StandardCharsets.US_ASCII);
             http.addFilterBefore(new OncePerRequestFilter() {
                 @Override
                 protected void doFilterInternal(jakarta.servlet.http.HttpServletRequest request,
                         HttpServletResponse response, jakarta.servlet.FilterChain chain)
                         throws IOException, jakarta.servlet.ServletException {
-                    if ("POST".equals(request.getMethod()) && authPath(request)) {
+                    if (!authPath(request)) {
+                        chain.doFilter(request, response);
+                        return;
+                    }
+                    var secrets = request.getHeaders(BETA_PROXY_HEADER);
+                    String presented = secrets.hasMoreElements() ? secrets.nextElement() : "";
+                    if (secrets.hasMoreElements() || presented.length() != expectedSecret.length
+                            || !MessageDigest.isEqual(expectedSecret, presented.getBytes(StandardCharsets.UTF_8))) {
+                        problem(response, 403, "Forbidden", "forbidden");
+                        return;
+                    }
+                    if ("POST".equals(request.getMethod())) {
                         if (!List.of(origin).equals(Collections.list(request.getHeaders("Origin")))) {
                             problem(response, 403, "Forbidden", "forbidden");
                             return;

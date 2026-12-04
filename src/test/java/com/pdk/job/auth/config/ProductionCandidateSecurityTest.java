@@ -31,15 +31,18 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static com.pdk.job.auth.config.ApiSecurityConfig.BETA_PROXY_HEADER;
 
 @SpringJUnitWebConfig(ProductionCandidateSecurityTest.Web.class)
 @ActiveProfiles("production")
 @TestPropertySource(properties = {
         "gjn.auth.production-candidate-enabled=true", "gjn.auth.production-browser-origin=https://ui.example",
+        "gjn.auth.production-beta-proxy-secret=" + ProductionCandidateSecurityTest.PROXY_SECRET,
         "gjn.auth.registration-enabled=true", "gjn.auth.jwt-enabled=true", "gjn.auth.otp-delivery-enabled=true",
         "google.oauth.client-id=test", "google.oauth.client-secret=test", "google.oauth.refresh-token=test",
         "email.sender=sender@example.invalid", "server.forward-headers-strategy=none"})
 class ProductionCandidateSecurityTest {
+    static final String PROXY_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     @Autowired private WebApplicationContext context;
     @Autowired private JwtTokens jwt;
     @Autowired private RefreshSessions sessions;
@@ -49,16 +52,26 @@ class ProductionCandidateSecurityTest {
         var mvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
         mvc.perform(get("/health")).andExpect(status().isOk());
-        mvc.perform(get("/api/auth/csrf")).andExpect(status().isOk())
+        mvc.perform(get("/api/auth/csrf")).andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/register").header("Origin", "https://ui.example"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/auth/csrf").header(BETA_PROXY_HEADER, "incorrect"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/auth/csrf").header(BETA_PROXY_HEADER, PROXY_SECRET, PROXY_SECRET))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/auth/csrf").header(BETA_PROXY_HEADER, PROXY_SECRET)).andExpect(status().isOk())
                 .andExpect(cookie().secure("__Host-gjn-csrf", true))
                 .andExpect(cookie().httpOnly("__Host-gjn-csrf", true));
-        mvc.perform(post("/api/auth/login").header("X-Forwarded-Host", "ui.example"))
+        mvc.perform(post("/api/auth/login").header(BETA_PROXY_HEADER, PROXY_SECRET)
+                        .header("X-Forwarded-Host", "ui.example"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("forbidden"));
-        mvc.perform(post("/api/auth/login").header("Origin", "https://other.example"))
+        mvc.perform(post("/api/auth/login").header(BETA_PROXY_HEADER, PROXY_SECRET)
+                        .header("Origin", "https://other.example"))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/auth/login").header("Origin", "https://ui.example"))
+        mvc.perform(post("/api/auth/login").header(BETA_PROXY_HEADER, PROXY_SECRET)
+                        .header("Origin", "https://ui.example"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("csrf_invalid"));
-        mvc.perform(options("/api/auth/login").header("Origin", "https://ui.example")
+        mvc.perform(options("/api/auth/login").header(BETA_PROXY_HEADER, PROXY_SECRET).header("Origin", "https://ui.example")
                 .header("Access-Control-Request-Method", "POST")).andExpect(status().isForbidden());
         mvc.perform(get("/api/job-posts")).andExpect(status().isUnauthorized());
 
@@ -67,14 +80,17 @@ class ProductionCandidateSecurityTest {
         var header = "Bearer " + jwt.issue(user, session).getTokenValue();
         when(sessions.currentUser(user, session)).thenReturn(Optional.of(
                 new AuthenticatedUser(user, "Example", "candidate@example.invalid", "CANDIDATE", true)));
-        mvc.perform(get("/api/auth/me").header("Authorization", header)).andExpect(status().isOk());
+        mvc.perform(get("/api/auth/me").header("Authorization", header)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/auth/me").header(BETA_PROXY_HEADER, PROXY_SECRET)
+                        .header("Authorization", header)).andExpect(status().isOk());
         mvc.perform(get(ProfileController.PATH).header("Authorization", header)).andExpect(status().isUnauthorized());
         mvc.perform(put(ProfileController.PATH).header("Authorization", header)).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/admin/job-posts").header("Authorization", header)).andExpect(status().isForbidden());
         mvc.perform(post("/email/send").header("Authorization", header)).andExpect(status().isForbidden());
         when(sessions.currentUser(user, session)).thenReturn(Optional.of(
                 new AuthenticatedUser(user, "Example", "admin@example.invalid", "ADMIN", true)));
-        mvc.perform(get("/api/auth/me").header("Authorization", header)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/me").header(BETA_PROXY_HEADER, PROXY_SECRET)
+                        .header("Authorization", header)).andExpect(status().isUnauthorized());
     }
 
     @Test
