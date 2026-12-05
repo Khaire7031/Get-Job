@@ -1,6 +1,7 @@
 package com.pdk.job.auth.config;
 
 import com.pdk.job.auth.controller.TokenController;
+import com.pdk.job.auth.controller.GoogleAuthController;
 import com.pdk.job.auth.dto.AuthenticatedUser;
 import com.pdk.job.auth.service.AuthRateLimiter;
 import com.pdk.job.auth.service.JwtTokens;
@@ -24,8 +25,10 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -46,6 +49,13 @@ class ProductionCandidateSecurityTest {
     @Autowired private WebApplicationContext context;
     @Autowired private JwtTokens jwt;
     @Autowired private RefreshSessions sessions;
+
+    @Test
+    void googleControllerIsAbsentWhileCandidateCsrfIsAvailable() {
+        var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
+        assertFalse(mappings.getHandlerMethods().values().stream()
+                .anyMatch(handler -> handler.getBeanType() == GoogleAuthController.class));
+    }
 
     @Test
     void explicitActivationRequiresOriginAndCsrfWithoutOpeningOtherFeatures() throws Exception {
@@ -102,7 +112,7 @@ class ProductionCandidateSecurityTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({ApiSecurityConfig.class, BaseController.class, TokenController.class})
+    @Import({ApiSecurityConfig.class, BaseController.class, TokenController.class, GoogleAuthController.class})
     static class Web {
         @Bean RefreshSessions refreshSessions() { return mock(RefreshSessions.class); }
         @Bean AuthRateLimiter authRateLimiter() { return mock(AuthRateLimiter.class); }

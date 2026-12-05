@@ -83,6 +83,7 @@ final class CandidatePermissionFixture {
                 System.out.println("AUTH009 grants, fresh-login transaction defaults, candidate DML and denial checks: PASS.");
             }
             assertEquals(1, number(admin, "SELECT count(*) FROM users WHERE role = 'ADMIN' AND full_name = 'Fixture Admin'"));
+            verifyGooglePermissions(admin, fixture, schema, role, password);
             String rollbackScript = Files.readString(Path.of("tools/auth-integration/production-candidate-permissions-rollback.sql"))
                     .replace("gjn_production_runtime", role).replace("IN DATABASE neondb", "IN DATABASE gjn_auth_integration")
                     .replace("public.", schema + ".");
@@ -101,7 +102,7 @@ final class CandidatePermissionFixture {
                     SELECT count(*) FROM pg_class WHERE oid = 'users'::regclass AND relrowsecurity
                     """));
             assertEquals(0, number(admin, "SELECT count(*) FROM pg_policy WHERE polrelid = 'users'::regclass"));
-            assertEquals(2, number(admin, "SELECT count(*) FROM users"));
+            assertEquals(3, number(admin, "SELECT count(*) FROM users"));
             System.out.println("Candidate-only row policy, privilege rollback and preserved fixtures: PASS.");
         } finally {
             fixture.drop(owner, schema);
@@ -115,6 +116,66 @@ final class CandidatePermissionFixture {
                     .param("name", schema).query(Integer.class).single());
             System.out.println("AUTH009 generated login and all schema fixtures removed: PASS.");
         }
+    }
+
+    private static void verifyGooglePermissions(Connection admin, DisposablePostgres fixture, String schema,
+            String role, String password) throws Exception {
+        execute(admin, """
+                INSERT INTO user_identities (id, user_id, provider, provider_subject)
+                VALUES ('00000000-0000-4000-8000-000000000010',
+                    '00000000-0000-4000-8000-000000000008', 'GOOGLE', 'restricted-fixture');
+                """);
+        execute(admin, googlePermissionScript("production-google-permissions.sql", schema, role));
+        try (var runtime = fixture.runtimePool(schema, role, password); var connection = runtime.getConnection()) {
+            execute(connection, """
+                    INSERT INTO users (id, full_name, email, normalized_email, role, status, email_verified_at)
+                    VALUES ('00000000-0000-4000-8000-000000000011', 'Google Candidate',
+                        'google@example.invalid', 'google@example.invalid', 'CANDIDATE', 'ACTIVE', now())
+                    ON CONFLICT ON CONSTRAINT uq_users_normalized_email DO NOTHING;
+                    INSERT INTO user_identities (id, user_id, provider, provider_subject)
+                    VALUES ('00000000-0000-4000-8000-000000000012',
+                        '00000000-0000-4000-8000-000000000011', 'GOOGLE', 'candidate-fixture')
+                    ON CONFLICT DO NOTHING;
+                    INSERT INTO google_auth_attempts (proof_digest, expires_at, otp_digest)
+                    VALUES (decode(repeat('08', 32), 'hex'), now() + interval '5 minutes', decode(repeat('09', 32), 'hex'));
+                    SELECT otp_digest FROM google_auth_attempts WHERE failed_attempts < 5 FOR UPDATE;
+                    UPDATE google_auth_attempts SET failed_attempts = failed_attempts + 1;
+                    """);
+            assertEquals(1, number(connection,
+                    "SELECT count(user_id) FROM user_identities WHERE provider = 'GOOGLE' AND provider_subject = 'candidate-fixture'"));
+            assertEquals(0, number(connection,
+                    "SELECT count(user_id) FROM user_identities WHERE provider_subject = 'restricted-fixture'"));
+            assertEquals(1, number(connection, """
+                    WITH consumed AS (DELETE FROM google_auth_attempts
+                        WHERE proof_digest = decode(repeat('08', 32), 'hex') AND expires_at > now()
+                        AND otp_digest IS NOT NULL AND failed_attempts = 1 RETURNING proof_digest)
+                    SELECT count(*) FROM consumed
+                    """));
+            for (String denied : new String[]{"SELECT id FROM user_identities", "DELETE FROM user_identities",
+                    "UPDATE user_identities SET provider_subject = 'denied'", "UPDATE google_auth_attempts SET expires_at = now()",
+                    "UPDATE users SET role = 'ADMIN'", "SELECT id FROM job_posts"}) {
+                assertEquals("42501", assertThrows(SQLException.class, () -> execute(connection, denied)).getSQLState());
+            }
+            assertEquals("42501", assertThrows(SQLException.class, () -> execute(connection, """
+                    INSERT INTO user_identities (id, user_id, provider, provider_subject)
+                    VALUES ('00000000-0000-4000-8000-000000000013',
+                        '00000000-0000-4000-8000-000000000008', 'GOOGLE', 'denied-fixture')
+                    ON CONFLICT DO NOTHING
+                    """)).getSQLState());
+            execute(admin, googlePermissionScript("production-google-permissions-rollback.sql", schema, role));
+            assertEquals("42501", assertThrows(SQLException.class,
+                    () -> execute(connection, "SELECT user_id FROM user_identities")).getSQLState());
+            assertEquals("42501", assertThrows(SQLException.class,
+                    () -> execute(connection, "DELETE FROM google_auth_attempts")).getSQLState());
+            assertEquals(1, number(connection, "SELECT count(id) FROM users WHERE email = 'google@example.invalid'"));
+        }
+        assertEquals(2, number(admin, "SELECT count(*) FROM user_identities"));
+        System.out.println("Production Google grants, candidate identity isolation and additive rollback: PASS.");
+    }
+
+    private static String googlePermissionScript(String name, String schema, String role) throws Exception {
+        return Files.readString(Path.of("tools/auth-integration", name))
+                .replace("gjn_production_runtime", role).replace("public.", schema + ".");
     }
 
     private static void exerciseCandidateWrites(Connection connection) throws SQLException {
