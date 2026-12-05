@@ -1,6 +1,6 @@
 # GJN-DEPLOY-BETA-001-C4-C production activation preflight
 
-**5 December 2026. Activation blocked.** Anonymous GETs to the canonical Vercel homepage and auth CSRF endpoint returned HTTP 200. Controlled Google Sign-In requires Vercel Authentication scoped to All Deployments, anonymous denial on the canonical hostname and deployment aliases, and approved tester access.
+**5 December 2026. Production permissions applied and verified.** Google activation awaits separate approval. The table records the initial preflight and its original activation blocker. The follow-up below records the subsequent protection and database results.
 
 | Stakeholder and acceptance criterion | Evidence and status |
 | --- | --- |
@@ -10,7 +10,14 @@
 | Database operator can apply the minimal grant on the correct target | Authenticated Neon metadata matched the production project, branch, direct endpoint, `neondb`, and separate owner and `gjn_production_runtime` logins. Both sessions verified TLS with hostname validation and enforced read-only transactions. Existing preflight and Google readiness SQL confirmed candidate RLS, no runtime access to either Google table, validated constraints, and Flyway V1–V12 with matching checksums. Neon reported a six-hour configured recovery window. A current recovery point was not recorded. |
 | Candidate can create, return to and link a Google account | C4-A and C4-B supplied the reviewed verifier, account services, shared proxy, login and registration UI, and explicit linking UI. Hosted Google, collision, linking, session, mailbox and cancellation acceptance are pending. |
 
-The three ignored backend environment files contain one assignment for each Client ID, matching within each file, and a disabled Google flag. The three local frontend IDs match the backend production ID, and the two local frontend production files disable both Google flags. Hosted flags, Google Cloud origin and tester eligibility, and credential replacement status still require owner or dashboard confirmation. No application code changed, so verification was limited to focused public GETs, GitHub status and read-only production database checks. The anonymous GitHub deployments API could not enumerate aliases. The existing authenticated frontend status checker confirmed the Vercel status for the reviewed SHA.
+At initial preflight, each ignored backend environment file had matching Client IDs and a disabled Google flag. The three local frontend IDs matched the backend production ID, and the two local frontend production files disabled both Google flags. Hosted settings were pending owner confirmation. Verification used focused public GETs, GitHub status and read-only production database checks. The anonymous GitHub deployments API could not enumerate aliases. The existing authenticated frontend status checker confirmed the Vercel status for the reviewed SHA.
+
+## Protection and grant execution
+
+- The owner confirmed Vercel Authentication on All Deployments, approved tester and CSRF access, and continued candidate session access. Anonymous GETs to the homepage and CSRF route returned 302 to Vercel authentication on the canonical hostname, the main-branch and project aliases, and the generated deployment URL supplied for frontend `efe5cd7`. The owner confirmed the Google origin, tester eligibility, hosted Client ID equality and credential replacement where needed.
+- The owner approved the transactional grant and failure rollback after perimeter verification. The production runner pinned the Neon project, branch, direct endpoint, database, schema and owner/runtime login mapping with certificate-verified TLS. It recorded the recovery position immediately before the grant at **2026-12-05 13:38:05.739161 UTC**, WAL LSN `0/1EE9878`, with a six-hour configured recovery window. No restore was performed.
+- The reviewed grant committed. A catalog comparison found exactly 17 added privilege entries with all existing effective privileges preserved. The user and identity counts and row fingerprints matched before and after under transaction locks. The post-commit readiness script and fresh read-only runtime login confirmed candidate-only visibility, denial of privileged identities and unrelated private tables, and no runtime role escalation. Rollback was unnecessary.
+- The local production Google flags remain false. No hosted settings changed, no Google account or live email was created, and no acceptance suite was repeated. Restricted execution logs and catalog inventories are in ignored evidence.
 
 ## Production grants and activation
 
