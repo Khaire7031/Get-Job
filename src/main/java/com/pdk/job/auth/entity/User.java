@@ -9,7 +9,13 @@ import jakarta.persistence.*;
 @Entity
 @Table(name = "users")
 public class User {
-    public enum Role { CANDIDATE, ADMIN }
+    public enum Role {
+        CANDIDATE, HR, ADMIN;
+
+        public static boolean allowsAuthentication(String role, boolean candidateOnly) {
+            return CANDIDATE.name().equals(role) || (!candidateOnly && ADMIN.name().equals(role));
+        }
+    }
     public enum Status { PENDING_VERIFICATION, ACTIVE, DISABLED }
 
     @Id

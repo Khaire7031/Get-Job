@@ -1,8 +1,8 @@
 # Frontend and backend integration contract
 
-AUTH-009 adds an optional production candidate gate. The default and current deployed scope remains health-only. Future production authentication POSTs require exactly one browser `Origin` equal to `GJN_AUTH_PRODUCTION_BROWSER_ORIGIN`. The backend checks this value without using forwarded scheme, host, port, or IP headers. The future same-origin HTTPS proxy must preserve the actual browser Origin and must not synthesize it for missing or untrusted requests. The proxy must also preserve the existing CSRF bootstrap, Authorization, Cookie, every individual Set-Cookie header, status, body and Cache-Control. Cross-origin preflight remains denied. GJN-UI-002 must verify this through the real deployed ingress before activation. See the [current readiness gates](../security/authentication-production-readiness.md).
+Production defaults to health-only. The optional candidate beta uses the trusted same-origin HTTPS proxy. Production authentication POSTs require exactly one browser `Origin` equal to `GJN_AUTH_PRODUCTION_BROWSER_ORIGIN`. The backend checks this value without using forwarded scheme, host, port, or IP headers. The proxy must preserve the browser Origin and must not synthesize it for missing or untrusted requests. It must also preserve the existing CSRF bootstrap, Authorization, Cookie, every individual Set-Cookie header, status, body and Cache-Control. Cross-origin preflight remains denied. Application authorization works independently of Vercel Deployment Protection. See the [readiness gates](../security/authentication-production-readiness.md).
 
-This is the backend handoff for GJN-INT-002-B. Production currently has a health-only release policy. Everything below apart from health describes the implemented development contract, subject to the relevant development feature switches. Candidate and admin dashboards are frontend consumers of the existing routes. Resume storage and management have no API in this release.
+The route tables describe the development contract unless they specify production behavior. The production candidate beta admits scoped candidate authentication and keeps business APIs and privileged authentication disabled. Resume storage and management have no API in this release.
 
 ## Routing and trust
 
@@ -31,7 +31,15 @@ Vercel supports external rewrites. Its proxy limit is 120 seconds and rewrite ca
 
 ## Endpoint matrix
 
-All paths are exact as shown. **JSON** means `application/json`, with fields required unless marked optional. Auth routes returning JSON use `{message}` for a notice, `{nonce}` for a Google attempt, `{headerName, token}` for CSRF, and `{accessToken, tokenType, expiresIn, user}` for a grant. `tokenType` is `Bearer`, `expiresIn` is seconds, and `user` is `{id, fullName, email, role, emailVerified}`, with UUID id, boolean emailVerified and role `CANDIDATE` or `ADMIN`. Values in the other auth response fields are strings.
+All paths are exact as shown. **JSON** means `application/json`, with fields required unless marked optional. Auth routes returning JSON use `{message}` for a notice, `{nonce}` for a Google attempt, `{headerName, token}` for CSRF, and `{accessToken, tokenType, expiresIn, user}` for a grant. `tokenType` is `Bearer`, `expiresIn` is seconds, and `user` is `{id, fullName, email, role, emailVerified}`, with UUID id and boolean emailVerified. Values in the other auth response fields are strings.
+
+| Role | Dashboard destination | Access |
+| --- | --- | --- |
+| `CANDIDATE` | `/dashboard` | Public jobs where enabled, own candidate profile and eligible application submission. Public password and Google signup create candidates only. |
+| `HR` | `/hr/dashboard` (future) | Public jobs where enabled. HR sign-in and private recruitment APIs are disabled pending verified identity and approved onboarding. |
+| `ADMIN` | `/admin` | Development job management and publication. Candidate-private routes require the candidate role. Production access awaits GJN-ADMIN-002. |
+
+Use the authoritative `user.role` returned by login, refresh, Google sign-in or `GET /api/auth/me` for dashboard routing. Dashboard paths are frontend destinations. Existing grants continue to emit `CANDIDATE` or `ADMIN` according to environment. Pending, disabled and unverified accounts cannot establish or use sessions. Recognized protected routes return `401` for missing, invalid or inactive credentials and `403` for valid authentication with insufficient permission. Disabled or unknown routes are denied by default and can return `401` when the route gate does not resolve a bearer. Trusted role changes revoke existing sessions and require fresh sign-in.
 
 | Method and path | Request | Access and proof | Success | Route-specific failures |
 | --- | --- | --- | --- | --- |
@@ -66,7 +74,7 @@ All paths are exact as shown. **JSON** means `application/json`, with fields req
 | PUT /api/admin/job-posts/{id}/public-content | JSON ReviewedContent and If-Match | Admin bearer | 200 AdminJob and ETag | 400, 404, 409, 412, 422, 428 as applicable |
 | POST /email/send | Multipart, exactly one JSON application and one PDF resume | Candidate bearer, signed-in email must match | 200 text/plain `Application email sent successfully!` | 400 input, 404 job, 413 size, 415 format/media, 422 job details, 502 unconfirmed delivery, 503 unavailable |
 
-HEAD reads have no response body. All admin job and application routes use bearer authorization and are exempt from the CSRF token check. Protected routes can additionally return security 401 or 403. JSON parsing or content negotiation may reject a request before controller validation. Production security blocks all non-health business routes before normal route handling. GJN-DEPLOY-BE-002-C records the prior sampled live acceptance and its outstanding gates.
+HEAD reads have no response body. All admin job and application routes use bearer authorization and are exempt from the CSRF token check. Protected routes can additionally return security 401 or 403. JSON parsing or content negotiation may reject a request before controller validation. Production security blocks business routes before normal route handling. GJN-DEPLOY-BE-002-C records prior sampled live acceptance.
 
 ### Candidate profile (GJN-PROFILE-002)
 

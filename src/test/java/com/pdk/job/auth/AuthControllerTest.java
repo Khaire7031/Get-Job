@@ -72,6 +72,8 @@ class AuthControllerTest {
             "{\"fullName\":\"Candidate\",\"email\":\"test@example.com\"}|invalid_password",
             "{\"fullName\":\"Candidate\",\"email\":\"test@example.com\",\"password\":\"weak\"}|invalid_password",
             "{\"role\":\"ADMIN\"}|unsupported_registration_field",
+            "{\"role\":\"HR\"}|unsupported_registration_field",
+            "{\"user\":{\"role\":\"ADMIN\"}}|unsupported_registration_field",
             "{\"passwordHash\":\"x\"}|unsupported_registration_field",
             "[]|invalid_request",
             "{|invalid_request"

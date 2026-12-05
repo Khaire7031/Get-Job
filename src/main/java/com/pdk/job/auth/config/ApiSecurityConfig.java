@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.pdk.job.auth.service.JwtTokens;
+import com.pdk.job.auth.entity.User.Role;
 import com.pdk.job.auth.service.RefreshSessions;
 import com.pdk.job.profile.ProfileController;
 import jakarta.servlet.DispatcherType;
@@ -214,7 +215,7 @@ public class ApiSecurityConfig {
                                     var user = sessions.currentUser(UUID.fromString(token.getSubject()),
                                                     UUID.fromString(token.getClaimAsString("sid")))
                                             .orElseThrow(() -> new InvalidBearerTokenException("Inactive authentication."));
-                                    if (production && !"CANDIDATE".equals(user.role())) {
+                                    if (!Role.allowsAuthentication(user.role(), production)) {
                                         throw new InvalidBearerTokenException("Inactive authentication.");
                                     }
                                     return UsernamePasswordAuthenticationToken.authenticated(user, null,

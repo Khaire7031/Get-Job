@@ -324,6 +324,23 @@ class TokenSecurityTest {
     }
 
     @Test
+    void inactiveHrAndUnsupportedRolesCannotUseBearerRoutes() throws Exception {
+        for (String role : List.of("HR", "SUPER_ADMIN")) {
+            String bearer = credential(role);
+            for (String path : List.of("/api/auth/me", "/api/admin/job-posts", ProfileController.PATH)) {
+                mvc.perform(get(path).header("Authorization", bearer)).andExpect(status().isUnauthorized());
+            }
+        }
+        String candidate = credential("CANDIDATE");
+        mvc.perform(get("/api/hr/jobs").header("Authorization", candidate)).andExpect(status().isUnauthorized());
+        var csrf = csrf();
+        mvc.perform(patch("/api/auth/me").secure(true).cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.header())
+                        .header("Authorization", candidate).contentType("application/json").content("{\"role\":\"ADMIN\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("forbidden"));
+        verifyNoInteractions(jobs, profiles);
+    }
+
+    @Test
     void googleRoutesAreDisabledByDefault() throws Exception {
         var csrf = csrf();
         for (String suffix : List.of("", "/attempt", "/link", "/link/attempt")) {

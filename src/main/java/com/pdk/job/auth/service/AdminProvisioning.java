@@ -101,8 +101,12 @@ public final class AdminProvisioning {
                 if (!row.next()) {
                     return Outcome.INELIGIBLE;
                 }
-                if ("ADMIN".equals(row.getString("role"))) {
+                String role = row.getString("role");
+                if ("ADMIN".equals(role)) {
                     return Outcome.ALREADY_ADMIN;
+                }
+                if (!"CANDIDATE".equals(role)) {
+                    return Outcome.INELIGIBLE;
                 }
                 user = row.getObject("id", UUID.class);
             }

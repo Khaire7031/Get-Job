@@ -105,6 +105,9 @@ class GoogleSecurityTest {
         mvc.perform(request(GOOGLE).content(BODY)).andExpect(status().isUnauthorized());
         mvc.perform(request(GOOGLE).content("{\"credential\":\"fixture-token\",\"role\":\"ADMIN\"}"))
                 .andExpect(status().isUnauthorized());
+        mvc.perform(request(GOOGLE).cookie(browser("login"))
+                        .content("{\"credential\":\"fixture-token\",\"role\":\"HR\"}"))
+                .andExpect(status().isUnauthorized());
         verify(accounts).signIn(IDENTITY, false);
     }
 

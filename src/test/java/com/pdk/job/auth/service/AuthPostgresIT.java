@@ -214,7 +214,7 @@ class AuthPostgresIT {
     @Test
     @Timeout(120) // This case performs two Flyway runs over the remote link.
     void freshMigrationAndUpgradeFromPopulatedV1() {
-        assertEquals(12, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
+        assertEquals(13, db.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
                 .query(Integer.class).single());
         assertEquals(1, db.sql("""
                 SELECT count(*) FROM pg_attribute
@@ -257,7 +257,7 @@ class AuthPostgresIT {
             latest.validate();
             assertEquals("Synthetic legacy job", upgrade.sql("SELECT job_title FROM job_posts WHERE id = :id")
                     .param("id", job).query(String.class).single());
-            assertEquals("12", latest.info().current().getVersion().getVersion());
+            assertEquals("13", latest.info().current().getVersion().getVersion());
         } finally {
             fixture.drop(admin, upgradeSchema);
         }
@@ -337,6 +337,63 @@ class AuthPostgresIT {
         } finally {
             fixture.drop(admin, schema);
         }
+    }
+
+    @Test
+    @Timeout(120)
+    void v13PreservesExistingRolesAndEnforcesSingleRole() {
+        String upgradeSchema = fixture.newSchema();
+        fixture.create(admin, upgradeSchema);
+        try (var pool = fixture.pool(upgradeSchema)) {
+            fixture.flyway(pool, upgradeSchema, "12").migrate();
+            var upgrade = JdbcClient.create(pool);
+            UUID candidate = UUID.randomUUID();
+            UUID administrator = UUID.randomUUID();
+            for (var account : Map.of(candidate, "CANDIDATE", administrator, "ADMIN").entrySet()) {
+                String email = email();
+                upgrade.sql("""
+                        INSERT INTO users (id, full_name, email, normalized_email, password_hash,
+                            role, status, email_verified_at)
+                        VALUES (:id, 'Synthetic Account', :email, :email, 'synthetic-hash',
+                            :role, 'ACTIVE', CURRENT_TIMESTAMP)
+                        """).param("id", account.getKey()).param("email", email)
+                        .param("role", account.getValue()).update();
+            }
+            var updateRole = "UPDATE users SET role = :role WHERE id = :id";
+            assertThrows(DataIntegrityViolationException.class, () ->
+                    upgrade.sql(updateRole).param("role", "HR").param("id", candidate).update());
+            assertEquals(1, fixture.flyway(pool, upgradeSchema, null).migrate().migrationsExecuted);
+            var readRole = "SELECT role FROM users WHERE id = :id AND password_hash = 'synthetic-hash'";
+            assertEquals("CANDIDATE", upgrade.sql(readRole).param("id", candidate).query(String.class).single());
+            assertEquals("ADMIN", upgrade.sql(readRole).param("id", administrator).query(String.class).single());
+            assertEquals(1, upgrade.sql(updateRole).param("role", "HR").param("id", candidate).update());
+            assertThrows(DataIntegrityViolationException.class, () ->
+                    upgrade.sql(updateRole).param("role", "SUPER_ADMIN").param("id", candidate).update());
+            assertThrows(DataIntegrityViolationException.class, () ->
+                    upgrade.sql("UPDATE users SET role = NULL WHERE id = :id").param("id", candidate).update());
+            assertEquals("HR", upgrade.sql(readRole).param("id", candidate).query(String.class).single());
+        } finally {
+            fixture.drop(admin, upgradeSchema);
+        }
+    }
+
+    @Test
+    void inactiveHrCannotAuthenticateOrBePromotedThroughTheAdminCli() throws Exception {
+        String email = activeCandidate();
+        var original = sessions.login(email, PASSWORD).orElseThrow();
+        var accounts = application.getBean(GoogleAccounts.class);
+        var linked = google(email, UUID.randomUUID().toString());
+        accounts.link(original.user(), linked, PASSWORD, false);
+        db.sql("UPDATE users SET role = 'HR' WHERE id = :id").param("id", original.user().id()).update();
+        var access = application.getBean(JwtTokens.class).decoder().decode(original.accessToken());
+        assertTrue(sessions.currentUser(original.user().id(), UUID.fromString(access.getClaimAsString("sid"))).isEmpty());
+        assertTrue(sessions.login(email, PASSWORD).isEmpty());
+        assertTrue(sessions.refresh(original.refreshToken()).isEmpty());
+        assertEquals(401, assertThrows(ApiFailure.class, () -> accounts.signIn(linked, false)).status());
+        var unlinked = google(email, UUID.randomUUID().toString());
+        assertEquals(401, assertThrows(ApiFailure.class, () -> accounts.signIn(unlinked, false)).status());
+        assertTrue(accounts.owner(unlinked.subject()).isEmpty());
+        assertEquals(AdminProvisioning.Outcome.INELIGIBLE, promote(email));
     }
 
     @Test

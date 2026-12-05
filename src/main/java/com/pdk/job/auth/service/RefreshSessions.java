@@ -14,6 +14,7 @@ import java.util.UUID;
 import com.pdk.job.auth.config.JwtEnabled;
 import com.pdk.job.auth.config.AuthenticationProfile;
 import com.pdk.job.auth.dto.AuthenticatedUser;
+import com.pdk.job.auth.entity.User.Role;
 import com.pdk.job.controller.ApiFailure;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -63,7 +64,7 @@ public class RefreshSessions {
         var credentials = db.sql("""
                 SELECT id, password_hash FROM users WHERE normalized_email = :email
                     AND status = 'ACTIVE' AND email_verified_at IS NOT NULL
-                    AND (NOT :candidateOnly OR role = 'CANDIDATE')
+                    AND (role = 'CANDIDATE' OR (NOT :candidateOnly AND role = 'ADMIN'))
                 """).param("email", email).param("candidateOnly", candidateOnly).query((rs, row) ->
                 new Credentials(rs.getObject("id", UUID.class), rs.getString("password_hash"))).optional().orElse(null);
         String hash = credentials == null ? null : credentials.hash();
@@ -73,14 +74,14 @@ public class RefreshSessions {
         var user = db.sql("""
                 SELECT id, full_name, email, role FROM users WHERE id = :id AND password_hash = :hash
                     AND status = 'ACTIVE' AND email_verified_at IS NOT NULL
-                    AND (NOT :candidateOnly OR role = 'CANDIDATE') FOR SHARE
+                    AND (role = 'CANDIDATE' OR (NOT :candidateOnly AND role = 'ADMIN')) FOR SHARE
                 """).param("id", credentials.id()).param("hash", hash).param("candidateOnly", candidateOnly)
                 .query(RefreshSessions::user).optional();
         return user.map(this::start);
     }
 
     Grant start(AuthenticatedUser account) {
-        if (candidateOnly && !"CANDIDATE".equals(account.role())) {
+        if (!Role.allowsAuthentication(account.role(), candidateOnly)) {
             throw new ApiFailure(401, "invalid_credentials", "Invalid credentials.");
         }
         UUID session = UUID.randomUUID();
@@ -149,7 +150,7 @@ public class RefreshSessions {
                 WHERE u.id = :user AND s.id = :session AND s.revoked_at IS NULL
                     AND s.absolute_expires_at > :now AND s.last_activity_at > :idle
                     AND u.status = 'ACTIVE' AND u.email_verified_at IS NOT NULL
-                    AND (NOT :candidateOnly OR u.role = 'CANDIDATE')
+                    AND (u.role = 'CANDIDATE' OR (NOT :candidateOnly AND u.role = 'ADMIN'))
                 """).param("user", userId).param("session", sessionId).param("now", now)
                 .param("idle", now.minus(idleTtl)).param("candidateOnly", candidateOnly)
                 .query(RefreshSessions::user).optional();
@@ -159,7 +160,7 @@ public class RefreshSessions {
         return db.sql("""
                 SELECT id, full_name, email, role FROM users
                 WHERE id = :id AND status = 'ACTIVE' AND email_verified_at IS NOT NULL
-                    AND (NOT :candidateOnly OR role = 'CANDIDATE')
+                    AND (role = 'CANDIDATE' OR (NOT :candidateOnly AND role = 'ADMIN'))
                 """).param("id", id).param("candidateOnly", candidateOnly).query(RefreshSessions::user).optional();
     }
 

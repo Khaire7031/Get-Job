@@ -104,3 +104,13 @@ and event timestamp. It stores no credentials. The expiry index supports
 attempt cleanup. Preserve historical challenges for at least the rolling
 delivery window and configured cooldown. See the
 [recovery retention details](password-recovery-architecture.md).
+
+## V13 account role constraint
+
+V13 replaces the `users_role_check` constraint to admit `CANDIDATE`, `HR`
+and `ADMIN`. The same non-null text column still holds one role per account.
+The migration performs no data updates and adds no tables, columns or indexes.
+PostgreSQL takes an exclusive table lock and validates the replacement check.
+Run it in an approved migration window. The application still reads and
+writes the existing columns and authenticates only enabled roles, so V13
+is unnecessary for candidate authentication on a V12 production database.
